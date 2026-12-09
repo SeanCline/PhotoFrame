@@ -6,3 +6,6 @@ tools/tjpgd_host/*.dll
 tools/tjpgd_host/*.so
 tools/tjpgd_host/*.lib
 tools/tjpgd_host/*.pdb
+*.stl
+*.png
+!docs/**/*.png
