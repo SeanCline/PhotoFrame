@@ -5,8 +5,8 @@ import os
 
 import pytest
 
-PURE = ["config", "jpeginfo", "geometry", "schedule", "library"]
-ALLOWED_IMPORTS = {"struct", "math", "random"}
+PURE = ["config", "jpeginfo", "geometry", "schedule", "library", "store", "httpd", "web"]
+ALLOWED_IMPORTS = {"struct", "math", "random", "os", "time", "json", "binascii"}
 FRAME = os.path.join(os.path.dirname(__file__), "..", "frame")
 
 
@@ -21,10 +21,11 @@ def test_only_circuitpython_imports(mod):
         if isinstance(node, ast.Import):
             assert {a.name for a in node.names} <= ALLOWED_IMPORTS
         elif isinstance(node, ast.ImportFrom):
-            assert node.module in ALLOWED_IMPORTS
+            assert node.module in ALLOWED_IMPORTS or node.module.split(".")[0] == "frame"
 
 
-# Present in CPython but missing or limited on CircuitPython.
+# Present in CPython but missing or limited on CircuitPython. bytearray has no
+# find()/decode() there either; that is checked by review, not here.
 FORBIDDEN_ATTRS = {"isalnum", "isascii", "isidentifier", "splitlines",
                    "removeprefix", "removesuffix", "casefold", "format_map", "hex"}
 
