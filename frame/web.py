@@ -166,7 +166,8 @@ button{font:inherit;padding:.2rem .6rem}
 </style></head><body>
 <h1>Photo Frame</h1>
 <div id="drop"><p>Drop JPEG photos here, or</p>
-<input type="file" id="files" accept=".jpg,.jpeg,image/jpeg" multiple></div>
+<input type="file" id="files" accept=".jpg,.jpeg,image/jpeg" multiple>
+<p><label><input type="checkbox" id="full"> Upload at full size (slower to show, uses more card space)</label></p></div>
 <p id="status"></p>
 <p id="summary"></p>
 <table><tbody id="list"></tbody></table>
@@ -213,11 +214,32 @@ function put(file,name,i,n){
     x.send(file);
   });
 }
+// The frame decodes in software at about 1-2 MP/s, so a 12 MP original
+// takes several seconds per slide. Shrinking here to what the screen can
+// show (short side 1280, long side at most 4096 for panoramas) makes that
+// well under a second. createImageBitmap applies the EXIF orientation, so
+// the result is stored upright.
+const SHORT=1280,LONG=4096;
+async function shrink(file){
+  let img;
+  try{img=await createImageBitmap(file);}catch(e){return file;}
+  const w=img.width,h=img.height;
+  const s=Math.min(1,SHORT/Math.min(w,h),LONG/Math.max(w,h));
+  if(s>=1&&file.type=="image/jpeg"){img.close();return file;}
+  const c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
+  const g=c.getContext("2d");g.imageSmoothingQuality="high";
+  g.drawImage(img,0,0,c.width,c.height);img.close();
+  const b=await new Promise(r=>c.toBlob(r,"image/jpeg",0.92));
+  return b||file;
+}
 async function upload(files){
   let ok=0;const errs=[];
   for(let i=0;i<files.length;i++){
     const f=files[i],name=clean(f.name);
-    const r=await put(f,name,i+1,files.length);
+    let body=f;
+    if(!$("full").checked){say("Preparing "+(i+1)+"/"+files.length+": "+name);body=await shrink(f);}
+    const r=await put(body,name,i+1,files.length);
     if(r.ok)ok++;else{let m=r.text;try{m=JSON.parse(m).error}catch(e){}errs.push(name+": "+m);}
   }
   say(ok+" uploaded"+(errs.length?"; failed: "+errs.join("; "):""),errs.length>0);
