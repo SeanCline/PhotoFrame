@@ -1,0 +1,32 @@
+# Photo frame settings: copy this file to the root of the SD card and edit
+# it there. Lines starting with # are ignored. A setting that is missing or
+# can't be read falls back to the value shown here, and frame.log says why.
+
+# Wi-Fi. Leave empty to run from the card alone.
+wifi_ssid = ""
+wifi_password = ""
+# Password for the photo page on your home network (any user name works).
+# Leave empty to turn the page off.
+web_password = ""
+
+seconds_per_photo = 60
+shuffle = true
+orientation = "landscape"   # or "portrait"
+portrait_mode = "fit"       # photos that don't match the screen: "fit" or "fill"
+brightness = 0.8
+
+# Screen on and off times, local 24-hour clock. Equal times mean always on.
+display_on = "07:00"
+display_off = "22:00"
+
+# Clock. utc_offset_hours is standard (winter) time; -5 is US Eastern.
+# dst "us" moves the clock an hour ahead from the second Sunday in March to
+# the first Sunday in November; "none" never changes it.
+utc_offset_hours = -5
+dst = "us"                  # or "none"
+ntp_server = "pool.ntp.org"
+
+# Panel revision. "auto" picks from the firmware build; if the screen stays
+# dark, set "v2" when the code on the back of the case is 2628 or higher,
+# else "v1".
+panel = "auto"

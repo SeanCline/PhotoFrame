@@ -116,29 +116,40 @@ python tools/deploy.py E:
 ```
 
 `E:` stands for the `CIRCUITPY` drive (on Linux and macOS, use its mount
-point). This copies `frame/` and the files in `circuitpy/` onto the drive.
-No CircuitPython libraries are needed.
+point). The script only copies files: `frame/` to `CIRCUITPY/frame/`, and
+the three files in `circuitpy/` to the root of the drive. Copying them by
+hand works just as well. No CircuitPython libraries are needed.
 
 ### 6. Set up the SD card
+
+With the SD card in this computer, run:
 
 ```
 python tools/deploy.py E: --sd F:
 ```
 
-`F:` is the SD card. This creates `photos/` and a commented `frame.toml` on
-the card. Fill in `frame.toml`:
+`F:` is the SD card. This copies [`sd/frame.toml`](sd/frame.toml) to it,
+with `utc_offset_hours` and `dst` set to this computer's time zone. If the
+card already has a `frame.toml`, it's left alone. You can also copy the
+file by hand. Then edit `frame.toml` on the card. Every setting is in it,
+with a comment and its default:
 
-```toml
-wifi_ssid = "Home"
-wifi_password = "..."
-web_password = "something long"   # empty turns the web page off
-orientation = "landscape"         # or "portrait"
-seconds_per_photo = 60
-display_on = "07:00"
-display_off = "22:30"
-utc_offset_hours = -5             # standard time; US daylight saving is applied
-panel = "auto"
-```
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `wifi_ssid`, `wifi_password` | empty | the home network; empty runs from the card alone |
+| `web_password` | empty | password for the photo page; empty turns the page off |
+| `seconds_per_photo` | `60` | how long each photo stays up |
+| `shuffle` | `true` | random order instead of by name |
+| `orientation` | `"landscape"` | or `"portrait"` |
+| `portrait_mode` | `"fit"` | photos that don't match the screen: `"fit"` (whole photo) or `"fill"` (cropped) |
+| `brightness` | `0.8` | 0.0 to 1.0 |
+| `display_on`, `display_off` | `"07:00"`, `"22:00"` | screen schedule, local 24-hour time; equal times mean always on |
+| `utc_offset_hours` | `-5` | standard (winter) time; -5 is US Eastern, -8 US Pacific |
+| `dst` | `"us"` | `"us"` applies US daylight saving; `"none"` never changes the clock |
+| `ntp_server` | `"pool.ntp.org"` | where the clock is set from |
+| `panel` | `"auto"` | screen revision; see below |
+
+The frame creates `photos/` on the card itself.
 
 Put the card in the frame and power it up. With no photos on the card, the
 screen shows the address of the photo page. Sign in with any user name and
