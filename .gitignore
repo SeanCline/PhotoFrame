@@ -9,3 +9,4 @@ tools/tjpgd_host/*.pdb
 *.stl
 *.png
 !docs/**/*.png
+reference/
