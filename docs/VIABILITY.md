@@ -1,0 +1,62 @@
+# Viability before buying the board
+
+Status as of 2026-12-08, against CircuitPython main at fa2b6eb. Everything
+below was checked from source, schematics, real Pixel 10 photos and the
+desktop simulator. Nothing has run on the board yet.
+
+## Settled without hardware
+
+| Question | Finding | How it was checked |
+| --- | --- | --- |
+| Can CircuitPython drive the panel? | Yes. `mipidsi` exists for the P4, powers the DSI PHY from LDO3 and takes an init sequence, timings and pixel clock. It does not pulse panel reset, so `frame/hardware.py` does that on GPIO27. | CircuitPython source |
+| Panel init and timings | Two panel revisions are known (v1 60 MHz / 1 Gbps; v2 "new panel", rear-case code 2628+, 70 MHz / 840 Mbps). Both are converted into `frame/panels.py`, with the JD9365 page switching handled. | ESPHome's Guition model, espframe (as a reference only), `tools/initseq.py` |
+| Will it decode Pixel 10 photos? | Yes. CircuitPython's `jpegio` uses TJpgDec with a 3500-byte workspace. Nine real Pixel 10 / 10 Pro / 10 Pro XL photos (including Ultra HDR with a gain map, portrait and a 16512x2656 panorama) pass the same C decoder built for the desktop. | `tests/test_tjpgd_oracle.py`, `tools/tjpgd_host` |
+| Rotation, fit/fill, panoramas | Handled by scaled decode into an 8 MB scratch bitmap, then `bitmaptools.rotozoom`. A port of rotozoom's C code shows every EXIF orientation upright and centred. | `tests/test_app.py`, `tools/simulate.py render` |
+| Picture quality | Good at panel resolution (sample below). Nearest-neighbour scaling aliases fine detail a little. Decoding a size smaller and upscaling was measured and is no better. | PSNR against a Lanczos reference: 21-38 dB |
+| Uploads of 3-10 MB photos | The Adafruit HTTP server cannot take them (it builds the body by copying, and authenticates only after the body arrives). A small server in `frame/httpd.py` streams to the card, checks the password before reading the body and writes atomically. | `tests/test_web.py` over real sockets |
+| Pins and parts | Matched against the schematic: SD on 39-44 (powered from LDO4, which the board file now enables), backlight EN GPIO23, RX8025T RTC on I2C 7/8 (0x32), native USB for CIRCUITPY, BOOT on 35. | Unofficial Guition repository (schematics) |
+| Unattended operation | Watchdog, card-missing wait, bad-photo skipping, config errors that fall back to defaults, offline running, a night schedule with US daylight saving, and restart out of safe mode after a crash. | Simulator tests |
+
+## Open risks, roughly in order
+
+1. **Wi-Fi needs a custom CircuitPython build.** The P4 port builds without
+   ESP-Hosted by default. Board definitions with it turned on are in
+   `firmware/boards/`, with a GitHub Actions workflow, but no build has run
+   yet. This is the first thing to do once the repository is on GitHub.
+   Without Wi-Fi the frame still works from the SD card.
+2. **ESP32-C6 co-processor firmware.** CircuitPython's ESP-Hosted host is
+   v2.12.x. If the factory C6 firmware is too old for it, the C6 needs
+   reflashing (ESPHome's `esp32_hosted` update, or esp-hosted's own OTA).
+   That is about an hour of work, not a blocker.
+3. **Decode time.** TJpgDec is software-only for files read from the card.
+   It is estimated at 5-10 s per 12 MP photo on the P4. That is hidden
+   inside a 60 s slide interval, but the web page stalls for that time
+   during each decode.
+4. **Backlight dimming.** `mipidsi` would drive the backlight at 50 kHz,
+   which the MP3202 may not dim at. The code drives GPIO23 itself at 1 kHz,
+   as espframe does.
+5. **Which panel and chip revision.** Read the rear-case code for the panel
+   (`panel = "v1"` or `"v2"`). For the chip, the boot log shows v1.x or
+   v3.x, and v3 needs the `_rev3` firmware.
+6. **RTC battery.** The CR1220 holder may arrive empty. Without a battery
+   the frame needs NTP after each power cut to run the schedule (it stays
+   lit until then).
+7. **JPEGs with three quantisation tables at 4:2:0** cannot be decoded by
+   TJpgDec with this workspace. Pixel photos use two, and such files are
+   skipped and logged, not fatal.
+
+## Verdict
+
+Worth the $65. Nothing found blocks the design. The remaining risks (1 and
+2) are build and flashing work that has a known way through. The slideshow
+itself (card, decode, rotation, schedule) needs no Wi-Fi at all.
+
+## First hour with the board
+
+1. Flash stock CircuitPython for the Function-EV P4 and note the chip
+   revision.
+2. Copy `frame/` and `circuitpy/` across. With `panel` set and no Wi-Fi,
+   check the picture, orientation and dimming.
+3. Flash the custom build. Check `wifi.radio` connects; if it doesn't,
+   update the C6.
+4. Upload from a phone, set the schedule, and leave it running overnight.
