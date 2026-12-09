@@ -17,12 +17,13 @@ class JpegError(Exception):
 
 
 class JpegInfo:
-    def __init__(self, width, height, orientation, sof, components):
+    def __init__(self, width, height, orientation, sof, components, trailer=0):
         self.width = width
         self.height = height
         self.orientation = orientation  # EXIF 1..8
         self.sof = sof  # always 0xC0
         self.components = components
+        self.trailer = trailer  # bytes of motion-photo video after the image(s)
 
 
 _UNSUPPORTED_SOF = {
@@ -42,6 +43,7 @@ _UNSUPPORTED_SOF = {
 
 _LUMA_SAMPLING = (0x11, 0x21, 0x22)
 TAIL_SCAN_BYTES = 1024
+XMP_ID = b"http://ns.adobe.com/xap/1.0/\x00"
 
 # TJpgDec limits as built into CircuitPython's jpegio (lib/tjpgd, JD_SZBUF and
 # TJPGD_WORKSPACE_SIZE in shared-module/jpegio/JpegDecoder.h).
@@ -202,6 +204,34 @@ def _check_scan(body, frame, pool, qt, huff):
     pool.alloc((nb + 2) * 64 * 2)
 
 
+def _attr_int(text, key):
+    i = text.find(key)
+    if i < 0:
+        return 0
+    i += len(key)
+    n = 0
+    while i < len(text) and 48 <= text[i] <= 57:
+        n = n * 10 + text[i] - 48
+        i += 1
+    return n
+
+
+def motion_trailer(xmp):
+    """Length of the video a Pixel motion photo appends after its image(s),
+    from the photo's XMP; 0 if it is not one. Current phones list it as the
+    MotionPhoto item of a Container directory; 2018-2020 phones used
+    GCamera:MicroVideoOffset (bytes from the end of the file)."""
+    i = xmp.find(b'Semantic="MotionPhoto"')
+    if i >= 0:
+        start = xmp.rfind(b"<", 0, i)
+        end = xmp.find(b">", i)
+        if start >= 0 and end > i:
+            n = _attr_int(xmp[start:end], b'Length="')
+            if n:
+                return n
+    return _attr_int(xmp, b'MicroVideoOffset="')
+
+
 def read_info(f):
     """Inspect the JPEG header of open binary file f. Returns JpegInfo or raises JpegError.
 
@@ -220,6 +250,7 @@ def read_info(f):
     frame = None
     orientation = 1
     seen_exif = False
+    trailer = 0
     while True:
         # TJpgDec reads every marker as FF xx plus a length, with no special
         # case for fill bytes or standalone markers; doing the same keeps
@@ -248,13 +279,17 @@ def read_info(f):
             _load_dqt(r.read(body_len), pool, qt)
         elif m == 0xDA:
             _check_scan(r.read(body_len), frame, pool, qt, huff)
-            return JpegInfo(frame.width, frame.height, orientation, 0xC0, frame.nc)
-        elif m == 0xE1 and not seen_exif and body_len >= 6:
+            return JpegInfo(frame.width, frame.height, orientation, 0xC0, frame.nc, trailer)
+        elif m == 0xE1 and body_len >= 6:
             head = r.read(6)
-            if head == b"Exif\x00\x00":
+            if head == b"Exif\x00\x00" and not seen_exif:
                 seen_exif = True
                 orientation = exif_orientation(r.read(body_len - 6))
-            else:  # e.g. XMP
+            elif head == XMP_ID[:6] and body_len > len(XMP_ID) and not trailer:
+                body = head + r.read(body_len - 6)
+                if body[:len(XMP_ID)] == XMP_ID:
+                    trailer = motion_trailer(body[len(XMP_ID):])
+            else:
                 r.skip(body_len - 6)
         else:
             r.skip(body_len)
@@ -278,6 +313,10 @@ def inspect(path):
         size = f.tell()
         f.seek(0)
         info = read_info(f)
-        if not has_end_marker(f, size):
+        # A motion photo ends with its video, so look for the image's end
+        # just before that. The plain check stays as a fallback in case the
+        # metadata is off.
+        t = info.trailer
+        if not ((0 < t < size and has_end_marker(f, size - t)) or has_end_marker(f, size)):
             raise JpegError("truncated file")
         return info
