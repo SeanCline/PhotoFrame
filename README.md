@@ -19,6 +19,8 @@ the board.
 - A Guition JC8012P4A1 board.
 - A microSD card, FAT32-formatted.
 - Python 3 on a computer, with `pip install esptool`.
+- For the Wi-Fi chip: a 3.3 V USB-serial adapter (CP2102, CH340, FT232 or
+  similar) and four or five jumper wires.
 
 ## Flashing
 
@@ -27,12 +29,14 @@ the board.
 Stock CircuitPython has no build for this board, and its ESP32-P4 builds
 leave Wi-Fi off, so the board definitions in `firmware/boards/` are built
 by the **Firmware** workflow on GitHub Actions. Run it from the Actions
-tab, or push a change under `firmware/`. Each run produces two artifacts:
+tab, or push a change under `firmware/`. Download the artifacts from the
+run's summary page:
 
-| Artifact | For chips that report |
+| Artifact | What it is |
 | --- | --- |
-| `guition_jc8012p4a1` | revision v1.x |
-| `guition_jc8012p4a1_rev3` | revision v3.x |
+| `guition_jc8012p4a1` | CircuitPython for ESP32-P4 chips that report revision v1.x |
+| `guition_jc8012p4a1_rev3` | CircuitPython for ESP32-P4 chips that report revision v3.x |
+| `esp32c6-hosted` | Wi-Fi firmware for the ESP32-C6 (ESP-Hosted 2.12.13) |
 
 The two chip revisions need different builds; a build for one won't boot on
 the other. To find out which one you have, connect the board's USB-serial
@@ -45,19 +49,64 @@ esptool --port COM5 chip-id
 Look for `Chip type: ESP32-P4 (revision v1.3)` or similar in the output.
 Use `/dev/ttyUSB0` or the equivalent instead of `COM5` on Linux and macOS.
 
-### 2. Flash CircuitPython
+### 2. Erase the ESP32-P4
 
-Erase the flash first. This deletes Guition's factory demo:
+This deletes Guition's factory demo:
 
 ```
 esptool --port COM5 erase-flash
-esptool --port COM5 write-flash 0x0 firmware.bin
 ```
 
 If esptool can't connect, hold **BOOT**, tap **RST**, release **BOOT**, and
-try again. Tap **RST** when the flash finishes.
+try again.
 
-### 3. Copy the frame onto it
+### 3. Flash the ESP32-C6
+
+The ESP32-P4 has no radio. Wi-Fi goes through the ESP32-C6, which runs
+Espressif's ESP-Hosted firmware. CircuitPython's driver has to match the
+version on the C6, and the version Guition ships is unknown, so flash the
+one built alongside the CircuitPython firmware.
+
+The C6 is programmed through **CN5**, a 2×3 header (or pads) beside it.
+Pin 1 has the square pad:
+
+| CN5 pin | Signal | Connect to |
+| --- | --- | --- |
+| 1 | 3V3 | nothing; the board powers itself |
+| 2 | GND | adapter GND |
+| 3 | C6 TX | adapter RX |
+| 4 | C6 RX | adapter TX |
+| 5 | IO9 (boot) | GND while flashing |
+| 6 | EN (reset) | touch to GND briefly to reset |
+
+1. Power the board from either USB port. Leave the ESP32-P4 erased, as
+   step 2 left it. The P4 also drives the C6's reset line, and CircuitPython
+   would interfere.
+2. Connect GND, TX and RX as above. Connect pin 5 to GND.
+3. Touch pin 6 to GND and release it. The C6 is now waiting for esptool.
+4. Flash it, using the adapter's port:
+
+   ```
+   esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin
+   ```
+
+5. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
+   starts. Disconnect the adapter.
+
+This only has to be done once. You can skip it, but if Wi-Fi then fails,
+`frame.log` will show it and you'll need to come back to this step.
+
+### 4. Flash CircuitPython to the ESP32-P4
+
+Use the build that matches the revision from step 1:
+
+```
+esptool --port COM5 write-flash 0x0 firmware.bin
+```
+
+Tap **RST** when it finishes.
+
+### 5. Copy the frame onto it
 
 Connect the board's other USB-C port, the native USB port. A drive called
 `CIRCUITPY` appears. From this repository, run:
@@ -70,7 +119,7 @@ python tools/deploy.py E:
 point). This copies `frame/` and the files in `circuitpy/` onto the drive.
 No CircuitPython libraries are needed.
 
-### 4. Set up the SD card
+### 6. Set up the SD card
 
 ```
 python tools/deploy.py E: --sd F:
@@ -108,8 +157,9 @@ own web workflow server as well.
   higher, and `"v1"` when it is lower.
 - **Errors and skipped photos** are written to `frame.log` on the SD card.
   You can also watch the serial console on the native USB port.
-- **No Wi-Fi.** The ESP32-C6 may have old factory firmware. See
-  `docs/VIABILITY.md`.
+- **No Wi-Fi.** Check `frame.log`. If the C6 still has its factory
+  firmware, flash it (step 3). If the frame connects but can't be reached,
+  check that the router allows connections between Wi-Fi devices.
 
 ## Development
 

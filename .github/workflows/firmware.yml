@@ -1,4 +1,5 @@
-# Builds CircuitPython for the JC8012P4A1 with Wi-Fi (ESP-Hosted) enabled.
+# Builds CircuitPython for the JC8012P4A1 with Wi-Fi (ESP-Hosted) enabled,
+# and the ESP-Hosted firmware for the board's ESP32-C6 that goes with it.
 # Stock ESP32-P4 builds leave ESP-Hosted off, so this board needs its own.
 #
 # Mirrors CircuitPython's own build-board-custom workflow: CircuitPython is
@@ -69,3 +70,32 @@ jobs:
         with:
           name: ${{ matrix.board }}
           path: ports/espressif/build-${{ matrix.board }}/firmware.*
+
+  # The C6 runs ESP-Hosted's coprocessor firmware. It's built from the same
+  # esp-hosted-mcu commit that CircuitPython's host driver comes from, so the
+  # two sides agree on the protocol whatever Guition shipped on the C6.
+  coprocessor:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.1
+    env:
+      # ports/espressif/esp-hosted at the CircuitPython commit above (2.12.13)
+      HOSTED_REF: dd0176e5fc959d79b306f6677a2f878123c58e9a
+    steps:
+      - name: Clone ESP-Hosted
+        run: |
+          git clone --filter=tree:0 https://github.com/espressif/esp-hosted-mcu.git esp-hosted
+          git -C esp-hosted checkout "$HOSTED_REF"
+      - name: Build
+        shell: bash
+        working-directory: esp-hosted/slave
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32c6
+          idf.py build
+          # One image to write at 0x0, like the CircuitPython firmware.bin.
+          cd build
+          esptool.py --chip esp32c6 merge_bin -o "$GITHUB_WORKSPACE/esp32c6-hosted.bin" @flash_args
+      - uses: actions/upload-artifact@v7
+        with:
+          name: esp32c6-hosted
+          path: esp32c6-hosted.bin
