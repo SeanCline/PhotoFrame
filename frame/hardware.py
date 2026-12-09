@@ -162,7 +162,7 @@ class Hardware:
         print(text)
 
     def make_display(self, panel_rev, orientation):
-        return Display(panel_rev, orientation)
+        return Display(panels.resolve(panel_rev, board.board_id), orientation)
 
     def rtc(self):
         import busio

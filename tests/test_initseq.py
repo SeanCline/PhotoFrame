@@ -76,3 +76,13 @@ def test_generated_panels_are_complete(rev):
     assert (0x3A, b"\x55", 0) in page0
     assert page0[-1][0] == 0x11 and page0[-1][2] >= 120
     assert p["pixel_clock_hz"] * 16 // 2 <= p["lane_mbps"] * 1000000
+
+
+@pytest.mark.parametrize("panel, board_id, want", [
+    ("auto", "guition_jc8012p4a1", "v1"),
+    ("auto", "guition_jc8012p4a1_rev3", "v2"),
+    ("v2", "guition_jc8012p4a1", "v2"),
+    ("v1", "guition_jc8012p4a1_rev3", "v1"),
+])
+def test_auto_panel_follows_the_firmware_build(panel, board_id, want):
+    assert panels.resolve(panel, board_id) == want

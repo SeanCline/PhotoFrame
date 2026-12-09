@@ -43,9 +43,11 @@ desktop simulator. Nothing has run on the board yet.
 4. **Backlight dimming.** `mipidsi` would drive the backlight at 50 kHz,
    which the MP3202 may not dim at. The code drives GPIO23 itself at 1 kHz,
    as espframe does.
-5. **Which panel and chip revision.** Read the rear-case code for the panel
-   (`panel = "v1"` or `"v2"`). For the chip, the boot log shows v1.x or
-   v3.x, and v3 needs the `_rev3` firmware.
+5. **Which panel and chip revision.** The chip revision (esptool shows v1.x
+   or v3.x) decides the firmware build; the two aren't binary compatible.
+   The Python code is the same for both. `panel = "auto"` assumes the v2
+   panel on v3.x chips and v1 otherwise; the rear-case code (2628 or higher
+   is v2) settles it if the screen stays dark.
 6. **RTC battery.** The CR1220 holder may arrive empty. Without a battery
    the frame needs NTP after each power cut to run the schedule (it stays
    lit until then).

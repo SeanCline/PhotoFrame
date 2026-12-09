@@ -83,7 +83,7 @@ SCHEMA = {
     "display_on": ("07:00", _clock),
     "display_off": ("22:00", _clock),
     "web_password": ("", _string(128)),
-    "panel": ("v1", _choice("v1", "v2")),
+    "panel": ("auto", _choice("auto", "v1", "v2")),
 }
 
 

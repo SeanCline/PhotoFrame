@@ -27,7 +27,7 @@ def test_defaults_match_brief():
     assert v["brightness"] == 0.8
     assert v["utc_offset_hours"] == -5.0
     assert v["display_on"] == 7 * 60 and v["display_off"] == 22 * 60
-    assert v["web_password"] == "" and v["shuffle"] is True and v["panel"] == "v1"
+    assert v["web_password"] == "" and v["shuffle"] is True and v["panel"] == "auto"
 
 
 def test_full_file():
@@ -128,7 +128,7 @@ def test_load_binary_garbage(tmp_path):
     p = tmp_path / "frame.toml"
     p.write_bytes(bytes(range(256)) * 4)
     cfg, problems = config.load(str(p))
-    assert cfg.panel == "v1" and problems
+    assert cfg.panel == "auto" and problems
 
 
 def test_load_oversized_file(tmp_path):

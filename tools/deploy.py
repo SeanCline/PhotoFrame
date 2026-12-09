@@ -38,8 +38,10 @@ utc_offset_hours = -5       # standard time; -5 is US Eastern
 dst = "us"                  # or "none"
 ntp_server = "pool.ntp.org"
 
-# "v2" if the code on the back of the case is 2628 or higher, else "v1".
-panel = "v1"
+# Panel revision. "auto" picks from the firmware build; if the screen stays
+# dark, set "v2" when the code on the back of the case is 2628 or higher,
+# else "v1".
+panel = "auto"
 """
 
 

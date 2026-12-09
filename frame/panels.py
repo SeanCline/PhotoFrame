@@ -115,5 +115,19 @@ PANELS = {
     },
 }
 
+
+def resolve(panel, board_id):
+    """The panel to drive for a config value of "auto", "v1" or "v2".
+
+    The board can't be asked which panel it has (mipidsi only writes), so
+    "auto" goes by the firmware build. Boards with v3.x chips are newer than
+    the panel change and have only been seen with the v2 panel; older chips
+    came with either, and v1 is the more common.
+    """
+    if panel != "auto":
+        return panel
+    return "v2" if board_id.endswith("_rev3") else "v1"
+
+
 NATIVE_WIDTH = 800
 NATIVE_HEIGHT = 1280
