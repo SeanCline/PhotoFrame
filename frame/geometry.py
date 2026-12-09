@@ -36,8 +36,9 @@ def angle(turns):
 
 
 def shifted(size, n):
-    # Rounded up: the conservative choice when checking scratch capacity.
-    return (size + (1 << n) - 1) >> n
+    """Size of a 1/2**n decode: TJpgDec drops the remainder (checked against
+    the host build in tests/test_tjpgd_oracle.py)."""
+    return size >> n
 
 
 def displayed(w, h, turns):
@@ -66,10 +67,14 @@ def render_scale(disp_w, disp_h, screen_w, screen_h, mode):
 
 
 class Plan:
-    def __init__(self, shift, decoded_w, decoded_h, turns, mode, scale, needs_fill):
+    def __init__(self, shift, crop, turns, mode, scale, needs_fill):
         self.shift = shift  # jpegio decode(scale=shift)
-        self.decoded_w = decoded_w  # expected; render recomputes from the real bitmap
-        self.decoded_h = decoded_h
+        # Region of the scaled image to decode, (x1, y1, x2, y2), x2/y2
+        # exclusive: jpegio.decode's x1..y2. The whole image unless only part
+        # is visible and the whole would not fit the scratch bitmap.
+        self.crop = crop
+        self.decoded_w = crop[2] - crop[0]
+        self.decoded_h = crop[3] - crop[1]
         self.turns = turns
         self.angle = angle(turns)
         self.mode = mode
@@ -77,40 +82,67 @@ class Plan:
         self.needs_fill = needs_fill  # letterbox bars must be cleared first
 
 
+def _visible_crop(sw, sh, turns, screen_w, screen_h, s):
+    # The centred part of the scaled image that cover mode shows, plus a
+    # pixel each side so rounding in rotozoom never exposes an edge.
+    vw, vh = displayed(int(screen_w / s) + 2, int(screen_h / s) + 2, turns)
+    vw, vh = min(vw, sw), min(vh, sh)
+    x1, y1 = (sw - vw) // 2, (sh - vh) // 2
+    return x1, y1, x1 + vw, y1 + vh
+
+
 def plan(img_w, img_h, exif_orientation, screen_w, screen_h, mismatch_mode,
          scratch_w=SCRATCH_W, scratch_h=SCRATCH_H):
     """Choose how to decode and place one photo. Returns a Plan, or None if no
-    decode scale fits the scratch bitmap.
+    decode scale fits the scratch bitmap (over about 18000 px on a side).
 
     Picks the smallest decode (largest shift) that still needs no upscaling,
     which saves decode time; small photos get the full-size decode instead.
+    In cover mode a decode too big for scratch is cropped to what is visible,
+    which is what lets panoramas through.
     """
     turns = quarter_turns(exif_orientation)
     dw, dh = displayed(img_w, img_h, turns)
     mode = choose_mode(dw, dh, screen_w, screen_h, mismatch_mode)
-    smallest_fit = None
+    first = None
     best = None
     for n in range(MAX_DECODE_SHIFT + 1):
         sw, sh = shifted(img_w, n), shifted(img_h, n)
-        if sw > scratch_w or sh > scratch_h:
-            continue
-        if smallest_fit is None:
-            smallest_fit = n
+        if sw == 0 or sh == 0:
+            break
         sdw, sdh = displayed(sw, sh, turns)
-        if render_scale(sdw, sdh, screen_w, screen_h, mode) <= 1.0:
-            best = n
-    if best is None:
-        best = smallest_fit
-    if best is None:
+        s = render_scale(sdw, sdh, screen_w, screen_h, mode)
+        crop = (0, 0, sw, sh)
+        if sw > scratch_w or sh > scratch_h:
+            if mode != "cover":
+                continue
+            crop = _visible_crop(sw, sh, turns, screen_w, screen_h, s)
+            if crop[2] - crop[0] > scratch_w or crop[3] - crop[1] > scratch_h:
+                continue
+        # Half a pixel of slack: rounding at the edges is not worth a fill.
+        needs_fill = sdw * s < screen_w - 0.5 or sdh * s < screen_h - 0.5
+        candidate = Plan(n, crop, turns, mode, s, needs_fill)
+        if first is None:
+            first = candidate
+        if s <= 1.0:
+            best = candidate
+    if best is not None:
+        return best
+    if first is not None:
+        return first
+    return _trimmed(img_w, img_h, turns, screen_w, screen_h, mode, scratch_w, scratch_h)
+
+
+def _trimmed(img_w, img_h, turns, screen_w, screen_h, mode, scratch_w, scratch_h):
+    # Last resort for extreme panoramas (over 8x the scratch size): decode
+    # the centred part that fits at 1/8 and lose the far edges, rather than
+    # never showing the photo. Only small trims are accepted.
+    n = MAX_DECODE_SHIFT
+    sw, sh = shifted(img_w, n), shifted(img_h, n)
+    cw, ch = min(sw, scratch_w), min(sh, scratch_h)
+    if cw * ch == 0 or cw < sw * 0.9 or ch < sh * 0.9:
         return None
-    return placement(shifted(img_w, best), shifted(img_h, best), best, turns,
-                     screen_w, screen_h, mode)
-
-
-def placement(bmp_w, bmp_h, shift, turns, screen_w, screen_h, mode):
-    """Plan for an already-decoded bmp_w x bmp_h bitmap (render calls this with the real size)."""
-    sdw, sdh = displayed(bmp_w, bmp_h, turns)
+    x1, y1 = (sw - cw) // 2, (sh - ch) // 2
+    sdw, sdh = displayed(sw, sh, turns)
     s = render_scale(sdw, sdh, screen_w, screen_h, mode)
-    # Half a pixel of slack: rounding at the edges is not worth a fill.
-    needs_fill = sdw * s < screen_w - 0.5 or sdh * s < screen_h - 0.5
-    return Plan(shift, bmp_w, bmp_h, turns, mode, s, needs_fill)
+    return Plan(n, (x1, y1, x1 + cw, y1 + ch), turns, mode, s, True)

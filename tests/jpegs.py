@@ -30,7 +30,14 @@ def sof(marker=0xC0, w=100, h=80, precision=8, comps=((1, 0x22), (2, 0x11), (3, 
     return segment(marker, body)
 
 
-SOS = segment(0xDA, bytes([1, 1, 0, 0, 63, 0]))
+def sos(tables=(0x00, 0x11, 0x11)):
+    body = bytes([len(tables)])
+    for i, t in enumerate(tables):
+        body += bytes([i + 1, t])
+    return segment(0xDA, body + bytes([0, 63, 0]))
+
+
+SOS = sos()
 EOI = b"\xff\xd9"
 
 
@@ -45,5 +52,31 @@ def exif_app1(orientation, endian=">", typ=3, extra_entries=()):
     return segment(0xE1, b"Exif\x00\x00" + tiff)
 
 
-def raw_jpeg(*segments, scan=b"\x00" * 16, eoi=True):
-    return b"\xff\xd8" + b"".join(segments) + SOS + scan + (EOI if eoi else b"")
+# Counts of the standard (Annex K) Huffman tables; symbol values only need to
+# be plausible for a header walk.
+DC_BITS = bytes([0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0])
+AC_BITS = bytes([0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D])
+
+
+def dqt(*ids, precision=0):
+    return segment(0xDB, b"".join(bytes([precision << 4 | i]) + bytes([1] * 64 * (precision + 1))
+                                  for i in ids))
+
+
+def dht_table(tc_th, bits):
+    n = sum(bits)
+    values = bytes(range(12)) if tc_th >> 4 == 0 else bytes(i % 256 for i in range(n))
+    return bytes([tc_th]) + bits + values[:n]
+
+
+def dht(*tables):
+    return segment(0xC4, b"".join(dht_table(t, DC_BITS if t >> 4 == 0 else AC_BITS)
+                                  for t in tables))
+
+
+STANDARD_TABLES = (dqt(0, 1), dht(0x00, 0x10, 0x01, 0x11))
+
+
+def raw_jpeg(*segments, scan=b"\x00" * 16, eoi=True, tables=STANDARD_TABLES):
+    return (b"\xff\xd8" + b"".join(tables) + b"".join(segments) + SOS + scan
+            + (EOI if eoi else b""))

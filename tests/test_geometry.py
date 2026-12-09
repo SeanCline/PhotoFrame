@@ -67,8 +67,48 @@ def test_small_image_upscaled_at_full_decode():
     assert p.shift == 0 and p.scale == pytest.approx(2.0)
 
 
-def test_too_large_for_scratch_is_none():
-    assert g.plan(20000, 15000, 1, *LAND, "fit") is None
+def test_too_large_for_scratch_is_none_in_fit_mode():
+    # Portrait on a landscape screen: fit mode needs the whole image.
+    assert g.plan(18000, 20000, 1, *LAND, "fit") is None
+
+
+def test_cover_crops_instead_of_giving_up():
+    # Too wide for scratch at every usable shift; cover shows only the middle.
+    p = g.plan(30000, 3000, 1, *LAND, "fit")
+    assert p.mode == "cover" and p.shift == 2
+    assert p.decoded_w <= 2048 and p.decoded_h == 750
+    x1, y1, x2, y2 = p.crop
+    assert (x1 + x2) / 2 == pytest.approx(7500 / 2, abs=1)
+
+
+def test_huge_in_both_directions_is_none():
+    assert g.plan(20000, 18000, 1, *LAND, "fit") is None
+
+
+def test_extreme_panorama_in_fit_mode_is_trimmed_slightly():
+    p = g.plan(16512, 2656, 1, *PORT, "fit")
+    assert p.mode == "fit" and p.shift == 3 and p.needs_fill
+    assert p.crop == (8, 0, 2056, 332)
+
+
+def test_trim_refused_when_too_much_would_be_lost():
+    assert g.plan(20000, 2000, 1, *PORT, "fit") is None
+
+
+def test_pixel_panorama():
+    p = g.plan(16512, 2656, 1, *LAND, "fit")
+    assert p.shift == 2 and p.mode == "cover"
+    assert p.scale == pytest.approx(800 / 664)
+    # Only the visible middle is decoded.
+    assert p.decoded_w == int(1280 / p.scale) + 2 and p.decoded_h == 664
+    assert p.crop[0] == (4128 - p.decoded_w) // 2
+
+
+def test_rotated_crop_is_in_stored_coordinates():
+    p = g.plan(3000, 30000, 6, *LAND, "fit")  # shown 30000x3000: landscape
+    assert p.mode == "cover" and p.turns == 1
+    # visible displayed region is wide; stored crop is therefore tall
+    assert p.decoded_h > p.decoded_w
 
 
 def test_scratch_forces_larger_shift():
@@ -88,7 +128,22 @@ def test_portrait_screen_mirrors_landscape():
     assert q.mode == "fit" and q.needs_fill
 
 
-def test_placement_from_real_bitmap_size():
-    p = g.placement(2039, 1535, 1, 0, *LAND, "cover")
-    assert p.scale == pytest.approx(max(1280 / 2039, 800 / 1535))
-    assert not p.needs_fill
+def test_uncropped_plan_covers_whole_image():
+    p = g.plan(4080, 3072, 1, *LAND, "fit")
+    assert p.crop == (0, 0, 2040, 1536)
+
+
+def _corpus_ok():
+    import os
+    d = os.path.join(os.path.dirname(__file__), "corpus", "ok")
+    return [os.path.join(d, n) for n in sorted(os.listdir(d))] if os.path.isdir(d) else []
+
+
+@pytest.mark.parametrize("path", _corpus_ok())
+@pytest.mark.parametrize("orientation", ["landscape", "portrait"])
+@pytest.mark.parametrize("mm", ["fit", "fill"])
+def test_every_corpus_photo_has_a_plan(path, orientation, mm):
+    from frame.jpeginfo import inspect
+    i = inspect(path)
+    p = g.plan(i.width, i.height, i.orientation, *g.screen_size(orientation), mm)
+    assert p is not None and p.decoded_w <= g.SCRATCH_W and p.decoded_h <= g.SCRATCH_H

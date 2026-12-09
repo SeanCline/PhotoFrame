@@ -5,7 +5,8 @@ import pytest
 
 from frame import jpeginfo
 from frame.jpeginfo import JpegError, exif_orientation, read_info
-from jpegs import EOI, exif_app1, pillow_jpeg, raw_jpeg, segment, sof
+from jpegs import (EOI, STANDARD_TABLES, dht, dqt, exif_app1, pillow_jpeg, raw_jpeg,
+                   segment, sof, sos)
 
 
 def info(data):
@@ -57,14 +58,11 @@ def test_xmp_app1_is_skipped_and_exif_still_found():
     assert info(raw_jpeg(xmp, exif_app1(3), sof())).orientation == 3
 
 
-def test_fill_bytes_and_restart_markers_tolerated():
-    data = b"\xff\xd8" + b"\xff\xff\xff" + sof()[1:] + b"\xff\xd0" + jpeginfo_sos()
-    assert info(data).width == 100
-
-
-def jpeginfo_sos():
-    from jpegs import SOS
-    return SOS + b"\x00" * 8 + EOI
+def test_fill_bytes_rejected_like_tjpgd():
+    # Legal JPEG, but TJpgDec reads FF FF as a marker and misparses the rest.
+    data = raw_jpeg(b"\xff" + sof())
+    with pytest.raises(JpegError):
+        info(data)
 
 
 @pytest.mark.parametrize("sub", [0, 1, 2])  # 4:4:4, 4:2:2, 4:2:0
@@ -76,14 +74,48 @@ def test_grayscale_ok():
     assert info(pillow_jpeg(mode="L")).components == 1
 
 
-def test_extended_sequential_ok():
-    assert info(raw_jpeg(sof(0xC1))).sof == 0xC1
+def test_raw_baseline_with_standard_tables_ok():
+    assert info(raw_jpeg(sof())).sof == 0xC0
+
+
+def test_standard_tables_two_qtables_fit_pool_for_420():
+    # About 3476 of TJpgDec's 3500 bytes: the common camera case just fits.
+    assert info(raw_jpeg(sof())).width == 100
+
+
+def test_three_qtables_overflow_pool_for_420():
+    comps = ((1, 0x22, 0), (2, 0x11, 1), (3, 0x11, 2))
+    data = raw_jpeg(sof3(comps), tables=(dqt(0, 1, 2), STANDARD_TABLES[1]))
+    with pytest.raises(JpegError, match="memory"):
+        info(data)
+
+
+def test_three_qtables_fit_for_444():
+    comps = ((1, 0x11, 0), (2, 0x11, 1), (3, 0x11, 2))
+    data = raw_jpeg(sof3(comps), tables=(dqt(0, 1, 2), STANDARD_TABLES[1]))
+    assert info(data).width == 100
+
+
+def sof3(comps):
+    import struct
+    body = bytes([8]) + struct.pack(">HHB", 80, 100, 3)
+    for cid, samp, q in comps:
+        body += bytes([cid, samp, q])
+    return segment(0xC0, body)
 
 
 @pytest.mark.parametrize("data,reason", [
     (pillow_jpeg(progressive=True), "progressive"),
     (pillow_jpeg(mode="CMYK"), "CMYK"),
     (raw_jpeg(sof(0xC9)), "arithmetic"),
+    (raw_jpeg(sof(0xC1)), "extended sequential"),
+    (raw_jpeg(sof(), tables=()), "missing Huffman"),
+    (raw_jpeg(sof(), tables=(STANDARD_TABLES[1],)), "missing quantization"),
+    (raw_jpeg(sof(), tables=(dqt(0, 1, precision=1), STANDARD_TABLES[1])), "16-bit"),
+    (raw_jpeg(sof(), tables=(dqt(0, 1), dht(0x00, 0x10, 0x02, 0x12))), "table id"),
+    (raw_jpeg(sof(), tables=(dqt(0, 1), segment(0xC4, b"\x00" * 600))), "too large"),
+    (b"\xff\xd8" + b"".join(STANDARD_TABLES) + sof() + sos((0x00, 0x01, 0x11)) + EOI,
+     "table assignment"),
     (raw_jpeg(sof(0xC3)), "lossless"),
     (raw_jpeg(sof(precision=12)), "12-bit"),
     (raw_jpeg(sof(w=0)), "dimensions"),
@@ -91,11 +123,13 @@ def test_extended_sequential_ok():
     (raw_jpeg(sof(comps=((1, 0x22), (2, 0x21), (3, 0x11)))), "subsampling"),
     (raw_jpeg(sof(), sof()), "multiple"),
     (raw_jpeg(), "before frame header"),
+    (raw_jpeg(b"\xff\xd0" + sof()), "truncated"),  # RST read as a segment, as TJpgDec does
+    (b"\xff\xd8\xff\xd9", "truncated"),
     (b"\x00\x00\x00\x18ftypheic" + b"\x00" * 64, "not a JPEG"),
     (b"hello, I am a text file\n", "not a JPEG"),
     (b"", "not a JPEG"),
     (pillow_jpeg()[:20], "truncated header"),
-    (b"\xff\xd8\x12\x34", "bad marker"),
+    (b"\xff\xd8\x12\x34\x00\x10", "bad marker"),
     (b"\xff\xd8\xff\xc0\x00\x01", "segment length"),
 ])
 def test_rejections(data, reason):

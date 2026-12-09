@@ -1,2 +1,3 @@
 pytest
 pillow
+ziglang  # C compiler for tools/tjpgd_host

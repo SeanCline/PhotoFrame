@@ -3,10 +3,10 @@
 Walks markers from SOI to the first SOS without decoding anything, so it is
 cheap enough to run on every photo before handing it to jpegio. Pure Python.
 
-The accepted format mirrors what the on-device software decoder (TJpgDec,
-behind jpegio) handles: 8-bit baseline/extended-sequential Huffman, 1 or 3
-components, luma sampling 1x1, 2x1 or 2x2 and chroma 1x1. Re-check these
-limits against the CircuitPython build in milestone 2.
+The accepted format is exactly what the on-device software decoder (TJpgDec,
+behind jpegio) handles: 8-bit baseline Huffman (SOF0 only), 1 or 3
+components, luma sampling 1x1, 2x1 or 2x2, chroma 1x1, 8-bit quantization
+tables, and tables that fit its 3500-byte workspace.
 """
 
 import struct
@@ -21,11 +21,12 @@ class JpegInfo:
         self.width = width
         self.height = height
         self.orientation = orientation  # EXIF 1..8
-        self.sof = sof  # 0xC0 or 0xC1
+        self.sof = sof  # always 0xC0
         self.components = components
 
 
 _UNSUPPORTED_SOF = {
+    0xC1: "extended sequential JPEG",
     0xC2: "progressive JPEG",
     0xC3: "lossless JPEG",
     0xC5: "hierarchical JPEG",
@@ -42,6 +43,27 @@ _UNSUPPORTED_SOF = {
 _LUMA_SAMPLING = (0x11, 0x21, 0x22)
 TAIL_SCAN_BYTES = 1024
 
+# TJpgDec limits as built into CircuitPython's jpegio (lib/tjpgd, JD_SZBUF and
+# TJPGD_WORKSPACE_SIZE in shared-module/jpegio/JpegDecoder.h).
+TJPGD_SZBUF = 512
+TJPGD_POOL = 3500
+_TJPGD_SIZED_SEGMENTS = (0xC0, 0xC4, 0xDB, 0xDD, 0xDA)
+
+
+class _Pool:
+    """Mirror of TJpgDec's alloc_pool. Its 3500-byte workspace holds the
+    stream buffer, tables and MCU buffers, and a file whose tables do not
+    fit fails to decode on the device even though it is a valid JPEG."""
+
+    def __init__(self, size):
+        self.left = size
+
+    def alloc(self, n):
+        n = (n + 3) & ~3
+        if n > self.left:
+            raise JpegError("tables too large for the decoder's memory")
+        self.left -= n
+
 
 class _Reader:
     # Tracks the position itself and seeks absolutely, because relative
@@ -56,12 +78,6 @@ class _Reader:
             raise JpegError("truncated header")
         self.pos += n
         return data
-
-    def byte(self):
-        return self.read(1)[0]
-
-    def u16(self):
-        return struct.unpack(">H", self.read(2))[0]
 
     def skip(self, n):
         self.pos += n
@@ -97,67 +113,142 @@ def exif_orientation(tiff):
     return 1
 
 
-def _check_frame(body):
-    if len(body) < 6:
-        raise JpegError("short frame header")
-    precision = body[0]
-    height, width = struct.unpack(">HH", body[1:5])
-    nc = body[5]
-    if precision != 8:
-        raise JpegError("%d-bit samples" % precision)
-    if width == 0 or height == 0:
-        raise JpegError("missing dimensions")
-    if nc not in (1, 3):
-        raise JpegError("%d colour components (CMYK?)" % nc)
-    if len(body) < 6 + 3 * nc:
-        raise JpegError("short frame header")
-    if nc == 3:
-        if body[7] not in _LUMA_SAMPLING:
-            raise JpegError("unsupported chroma subsampling")
-        if body[10] != 0x11 or body[13] != 0x11:
-            raise JpegError("unsupported chroma subsampling")
-    return width, height, nc
+class _Frame:
+    def __init__(self, body):
+        if len(body) < 6:
+            raise JpegError("short frame header")
+        precision = body[0]
+        self.height, self.width = struct.unpack(">HH", body[1:5])
+        self.nc = body[5]
+        if precision != 8:
+            raise JpegError("%d-bit samples" % precision)
+        if self.width == 0 or self.height == 0:
+            raise JpegError("missing dimensions")
+        if self.nc not in (1, 3):
+            raise JpegError("%d colour components (CMYK?)" % self.nc)
+        if len(body) < 6 + 3 * self.nc:
+            raise JpegError("short frame header")
+        self.qtid = []
+        for i in range(self.nc):
+            samp = body[7 + 3 * i]
+            if i == 0:
+                if samp not in _LUMA_SAMPLING:
+                    raise JpegError("unsupported chroma subsampling")
+                self.mcu_blocks = (samp >> 4) * (samp & 15)
+            elif samp != 0x11:
+                raise JpegError("unsupported chroma subsampling")
+            q = body[8 + 3 * i]
+            if q > 3:
+                raise JpegError("bad quantization table id")
+            self.qtid.append(q)
+
+
+def _load_dqt(body, pool, qt):
+    i = 0
+    while i < len(body):
+        if len(body) - i < 65:
+            raise JpegError("bad quantization table")
+        if body[i] & 0xF0:
+            raise JpegError("16-bit quantization table")
+        pool.alloc(64 * 4)
+        qt[body[i] & 3] = True
+        i += 65
+
+
+def _load_dht(body, pool, huff):
+    i = 0
+    n = len(body)
+    while i < n:
+        if n - i < 17:
+            raise JpegError("bad Huffman table")
+        d = body[i]
+        if d & 0xEE:
+            raise JpegError("unsupported Huffman table id")
+        cls, num = d >> 4, d & 15
+        count = 0
+        for k in range(16):
+            count += body[i + 1 + k]
+        pool.alloc(16)
+        pool.alloc(count * 2)
+        i += 17
+        if n - i < count:
+            raise JpegError("bad Huffman table")
+        pool.alloc(count)
+        if cls == 0:
+            for k in range(count):
+                if body[i + k] > 11:
+                    raise JpegError("bad Huffman table")
+        i += count
+        huff.add(num * 2 + cls)
+
+
+def _check_scan(body, frame, pool, qt, huff):
+    if frame is None:
+        raise JpegError("image data before frame header")
+    if len(body) < 1 + 2 * frame.nc or body[0] != frame.nc:
+        raise JpegError("scan does not match frame")
+    for i in range(frame.nc):
+        if body[2 + 2 * i] not in (0x00, 0x11):
+            raise JpegError("unsupported Huffman table assignment")
+        # TJpgDec uses table 0 for luma and table 1 for chroma, whatever the
+        # scan header says, so both classes of that table must exist.
+        n = 1 if i else 0
+        if (n * 2) not in huff or (n * 2 + 1) not in huff:
+            raise JpegError("missing Huffman table")
+        if not qt[frame.qtid[i]]:
+            raise JpegError("missing quantization table")
+    nb = frame.mcu_blocks
+    pool.alloc(max(nb * 64 * 2 + 64, 256))
+    pool.alloc((nb + 2) * 64 * 2)
 
 
 def read_info(f):
     """Inspect the JPEG header of open binary file f. Returns JpegInfo or raises JpegError.
 
-    Stops at the first SOS, so for Ultra HDR files only the primary (SDR)
-    image is examined and the appended gain map is never reached.
+    Parses segments the way TJpgDec's jd_prepare does, so a file accepted
+    here is one the device's decoder will start on. Stops at the first SOS,
+    so for Ultra HDR files only the primary (SDR) image is examined and the
+    appended gain map is never reached.
     """
-    r = _Reader(f)
     if f.read(2) != b"\xff\xd8":
         raise JpegError("not a JPEG")
-    r.pos += 2
+    r = _Reader(f)
+    pool = _Pool(TJPGD_POOL)
+    pool.alloc(TJPGD_SZBUF)
+    qt = [False, False, False, False]
+    huff = set()
+    frame = None
     orientation = 1
     seen_exif = False
-    info = None
     while True:
-        if r.byte() != 0xFF:
-            raise JpegError("bad marker at offset %d" % (r.pos - 1))
-        m = r.byte()
-        while m == 0xFF:  # fill bytes
-            m = r.byte()
-        if m == 0x01 or 0xD0 <= m <= 0xD7:
-            continue  # standalone markers carry no length
-        if m in (0x00, 0xD8, 0xD9):
-            raise JpegError("unexpected marker 0x%02X in header" % m)
-        length = r.u16()
-        if length < 2:
+        # TJpgDec reads every marker as FF xx plus a length, with no special
+        # case for fill bytes or standalone markers; doing the same keeps
+        # this check from accepting files the decoder would misparse.
+        head = r.read(4)
+        if head[0] != 0xFF:
+            raise JpegError("bad marker at offset %d" % (r.pos - 4))
+        m = head[1]
+        length = (head[2] << 8) | head[3]
+        if length <= 2:
             raise JpegError("bad segment length")
         body_len = length - 2
-        if m == 0xDA:
-            if info is None:
-                raise JpegError("image data before frame header")
-            info.orientation = orientation
-            return info
+        if m in _TJPGD_SIZED_SEGMENTS and body_len > TJPGD_SZBUF:
+            raise JpegError("header segment too large for the decoder")
+        if m == 0xD9:
+            raise JpegError("no image data")
         if m in _UNSUPPORTED_SOF:
             raise JpegError(_UNSUPPORTED_SOF[m])
-        if m in (0xC0, 0xC1):
-            if info is not None:
+        if m == 0xC0:
+            if frame is not None:
                 raise JpegError("multiple frame headers")
-            w, h, nc = _check_frame(r.read(body_len))
-            info = JpegInfo(w, h, 1, m, nc)
+            frame = _Frame(r.read(body_len))
+        elif m == 0xC4:
+            _load_dht(r.read(body_len), pool, huff)
+        elif m == 0xDB:
+            _load_dqt(r.read(body_len), pool, qt)
+        elif m == 0xDA:
+            _check_scan(r.read(body_len), frame, pool, qt, huff)
+            return JpegInfo(frame.width, frame.height, orientation, 0xC0, frame.nc)
         elif m == 0xE1 and not seen_exif and body_len >= 6:
             head = r.read(6)
             if head == b"Exif\x00\x00":

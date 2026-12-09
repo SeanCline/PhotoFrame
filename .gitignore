@@ -2,3 +2,7 @@
 __pycache__/
 .pytest_cache/
 tests/corpus/
+tools/tjpgd_host/*.dll
+tools/tjpgd_host/*.so
+tools/tjpgd_host/*.lib
+tools/tjpgd_host/*.pdb
