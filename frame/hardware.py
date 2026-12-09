@@ -77,13 +77,29 @@ class Display:
         self.display.refresh()
 
     def show_message(self, text):
+        # Built-in terminalio, so the frame needs no libraries in /lib.
         import terminalio
-        from adafruit_display_text import label
-        group = displayio.Group()
-        group.append(label.Label(terminalio.FONT, text=text, color=0xFFFFFF, scale=3,
-                                 anchor_point=(0.5, 0.5),
-                                 anchored_position=(self.display.width // 2,
-                                                    self.display.height // 2)))
+        font = terminalio.FONT
+        gw, gh = font.get_bounding_box()[:2]
+        lines = text.split("\n")
+        cols = max(len(line) for line in lines)
+        palette = displayio.Palette(2)
+        palette[0] = 0x000000
+        palette[1] = 0xFFFFFF
+        # One spare column: a full row would wrap before the "\r\n" and scroll.
+        grid = displayio.TileGrid(font.bitmap, pixel_shader=palette, width=cols + 1,
+                                  height=len(lines), tile_width=gw, tile_height=gh)
+        scale = 3
+        group = displayio.Group(scale=scale,
+                                x=(self.display.width - cols * gw * scale) // 2,
+                                y=(self.display.height - len(lines) * gh * scale) // 2)
+        group.append(grid)
+        term = terminalio.Terminal(grid, font)
+        centred = []
+        for line in lines:
+            pad = (cols - len(line)) // 2
+            centred.append(" " * pad + line + " " * (cols - len(line) - pad))
+        term.write("\r\n".join(centred))
         self.display.root_group = group
         self.display.refresh()
 

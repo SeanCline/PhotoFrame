@@ -48,9 +48,8 @@ UI is on http://127.0.0.1:8080/ (localhost only, NTP stays offline):
 1. Build the firmware: run the "firmware" workflow (Actions tab) and flash
    `firmware.bin` for `guition_jc8012p4a1`, or the `_rev3` build if the
    chip reports revision 3.x. Stock CircuitPython for the P4 has no Wi-Fi.
-2. Copy `frame/` and the files in `circuitpy/` to `CIRCUITPY`, and
-   `adafruit_display_text` into `CIRCUITPY/lib/` (`circup install
-   adafruit_display_text`).
+2. Copy `frame/` and the files in `circuitpy/` to `CIRCUITPY`
+   (`python tools/deploy.py E:` does both; no libraries are needed).
 3. On the SD card: `photos/` and `frame.toml`, for example
 
    ```toml

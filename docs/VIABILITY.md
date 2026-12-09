@@ -15,6 +15,7 @@ desktop simulator. Nothing has run on the board yet.
 | Picture quality | Good at panel resolution (try `tools/simulate.py render`). Nearest-neighbour scaling aliases fine detail a little. Decoding a size smaller and upscaling was measured and is no better. | PSNR against a Lanczos reference: 21-38 dB |
 | Uploads of 3-10 MB photos | The Adafruit HTTP server cannot take them (it builds the body by copying, and authenticates only after the body arrives). A small server in `frame/httpd.py` streams to the card, checks the password before reading the body and writes atomically. | `tests/test_web.py` over real sockets |
 | Pins and parts | Matched against the schematic: SD on 39-44 (powered from LDO4, which the board file now enables), backlight EN GPIO23, RX8025T RTC on I2C 7/8 (0x32), native USB for CIRCUITPY, BOOT on 35. | Unofficial Guition repository (schematics) |
+| Firmware features and memory | Every module used (`mipidsi`, `jpegio`, `sdioio`, `framebufferio`, `pwmio`, `watchdog`) is enabled for the P4. The frame needs about 14 MB of the 32 MB PSRAM, and CircuitPython's heap and the DSI framebuffer share it. All code compiles with mpy-cross. | CircuitPython `mpconfigport.mk` and `port.c` |
 | Unattended operation | Watchdog, card-missing wait, bad-photo skipping, config errors that fall back to defaults, offline running, a night schedule with US daylight saving, and restart out of safe mode after a crash. | Simulator tests |
 
 ## Open risks, roughly in order
@@ -28,10 +29,12 @@ desktop simulator. Nothing has run on the board yet.
    v2.12.x. If the factory C6 firmware is too old for it, the C6 needs
    reflashing (ESPHome's `esp32_hosted` update, or esp-hosted's own OTA).
    That is about an hour of work, not a blocker.
-3. **Decode time.** TJpgDec is software-only for files read from the card.
-   It is estimated at 5-10 s per 12 MP photo on the P4. That is hidden
-   inside a 60 s slide interval, but the web page stalls for that time
-   during each decode.
+3. **Decode time.** TJpgDec runs in software on files read from the card.
+   It is estimated at 5-10 s for a 12 MP original. The upload page now
+   shrinks photos in the browser first (short side 1280 px), which cuts
+   that to an estimated 1-2 s. Checked in headless Edge: Pixel photos
+   come out about 0.6 MB, pass the decoder's checks and are stored upright.
+   Originals copied straight onto the card still work, just slower.
 4. **Backlight dimming.** `mipidsi` would drive the backlight at 50 kHz,
    which the MP3202 may not dim at. The code drives GPIO23 itself at 1 kHz,
    as espframe does.
