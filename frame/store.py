@@ -5,6 +5,8 @@ today and a remote sync later share the same rules. Pure Python on top of os.
 
 Layout under root (normally /sd):
   photos/   the slideshow reads only this
+  .thumbs/  small JPEGs the browser made, one per photo, same name; the
+            frame only stores and serves them (it is too slow to make them)
   .tmp/     uploads in progress; emptied at startup
 """
 
@@ -13,6 +15,7 @@ import os
 from frame import library
 
 MAX_PHOTO_BYTES = 40 * 1024 * 1024
+MAX_THUMB_BYTES = 256 * 1024
 
 
 class StoreError(Exception):
@@ -45,12 +48,14 @@ def _remove_quietly(path):
 class Upload:
     """One photo being written. Call write() per chunk, then commit() or abort()."""
 
+    part = "upload.part"
+
     def __init__(self, store, name, size):
         self.store = store
         self.name = name
         self.size = size
         self.received = 0
-        self.tmp = _join(store.tmp_dir, "upload.part")
+        self.tmp = _join(store.tmp_dir, self.part)
         _remove_quietly(self.tmp)
         self.f = open(self.tmp, "wb")
 
@@ -88,11 +93,36 @@ class Upload:
         _remove_quietly(self.tmp)
 
 
+class ThumbUpload(Upload):
+    """A thumbnail for an existing photo; replaces any earlier one."""
+
+    part = "thumb.part"
+
+    def commit(self):
+        try:
+            self.f.close()
+            if self.received != self.size:
+                raise StoreError("upload incomplete")
+            with open(self.tmp, "rb") as f:
+                if f.read(2) != b"\xff\xd8":
+                    raise StoreError("thumbnail is not a JPEG", 415)
+            if self.name not in self.store.names():
+                raise StoreError("no such photo", 404)
+            final = self.store.thumb_path(self.name)
+            _remove_quietly(final)  # FAT rename will not replace a file
+            os.rename(self.tmp, final)
+        except BaseException:
+            _remove_quietly(self.tmp)
+            raise
+        return None
+
+
 class PhotoStore:
     def __init__(self, root, validate, on_change=None, statvfs=None):
         self.root = root
         self.photo_dir = _join(root, "photos")
         self.tmp_dir = _join(root, ".tmp")
+        self.thumb_dir = _join(root, ".thumbs")
         self.validate = validate  # path -> info, raises on a bad file
         self.on_change = on_change
         self._statvfs = statvfs if statvfs is not None else getattr(os, "statvfs", None)
@@ -100,11 +130,17 @@ class PhotoStore:
 
     def prepare(self):
         """Create folders and clear leftovers from an interrupted upload."""
-        for d in (self.photo_dir, self.tmp_dir):
+        for d in (self.photo_dir, self.tmp_dir, self.thumb_dir):
             if not _exists(d):
                 os.mkdir(d)
         for name in os.listdir(self.tmp_dir):
             _remove_quietly(_join(self.tmp_dir, name))
+        # A photo deleted from a PC leaves its thumbnail; drop it so a new
+        # photo with the same name doesn't show the old picture.
+        photos = set(self.names())
+        for name in os.listdir(self.thumb_dir):
+            if name not in photos:
+                _remove_quietly(_join(self.thumb_dir, name))
 
     def names(self):
         try:
@@ -115,14 +151,38 @@ class PhotoStore:
     def photo_path(self, name):
         return _join(self.photo_dir, name)
 
+    def thumb_path(self, name):
+        return _join(self.thumb_dir, name)
+
+    def thumb_size(self, name):
+        """Size of name's thumbnail, or None. name must be a listed photo."""
+        try:
+            return os.stat(self.thumb_path(name))[6]
+        except OSError:
+            return None
+
+    def photo_size(self, name):
+        """Size of a listed photo, or None for anything else (no path tricks)."""
+        if not library.is_listable(name) or name not in self.names():
+            return None
+        try:
+            return os.stat(self.photo_path(name))[6]
+        except OSError:
+            return None
+
     def entries(self):
+        """(name, size, has_thumbnail) for each photo."""
+        try:
+            thumbs = set(os.listdir(self.thumb_dir))
+        except OSError:
+            thumbs = set()
         out = []
         for name in self.names():
             try:
                 size = os.stat(self.photo_path(name))[6]
             except OSError:
                 continue
-            out.append((name, size))
+            out.append((name, size, name in thumbs))
         return out
 
     def free_bytes(self):
@@ -146,12 +206,20 @@ class PhotoStore:
             raise StoreError("not enough space on the card", 507)
         return Upload(self, name, size)
 
+    def begin_thumb(self, name, size):
+        if not library.is_listable(name) or name not in self.names():
+            raise StoreError("no such photo", 404)
+        if size <= 0 or size > MAX_THUMB_BYTES:
+            raise StoreError("thumbnail size out of range", 413)
+        return ThumbUpload(self, name, size)
+
     def delete(self, name):
         # Only names that are listed can be deleted, so no path tricks reach
         # os.remove even for names copied on from a PC.
         if not library.is_listable(name) or name not in self.names():
             raise StoreError("no such photo", 404)
         os.remove(self.photo_path(name))
+        _remove_quietly(self.thumb_path(name))
         self.changed()
 
     def changed(self):

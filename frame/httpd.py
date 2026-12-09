@@ -66,14 +66,29 @@ class Response:
         if headers:
             self.headers += list(headers)
 
-    def encode(self):
+    def head(self, length, cache="no-store"):
         lines = ["HTTP/1.1 %d %s" % (self.status, REASONS.get(self.status, "Status"))]
         for k, v in self.headers:
             lines.append("%s: %s" % (k, v))
-        lines.append("Content-Length: %d" % len(self.body))
+        lines.append("Content-Length: %d" % length)
         lines.append("Connection: close")
-        lines.append("Cache-Control: no-store")
-        return ("\r\n".join(lines) + "\r\n\r\n").encode() + self.body
+        lines.append("Cache-Control: " + cache)
+        return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+    def encode(self):
+        return self.head(len(self.body)) + self.body
+
+
+class FileResponse(Response):
+    """200 with a file streamed from disk in CHUNK pieces, so a photo never
+    has to fit in RAM. size must be the file's size."""
+
+    def __init__(self, path, size, content_type, cache="no-store"):
+        Response.__init__(self, 200, b"", content_type)
+        self.headers = [("Content-Type", content_type)]
+        self.path = path
+        self.size = size
+        self.cache = cache
 
 
 class BodySink:
@@ -151,6 +166,7 @@ class _Conn:
         self.out = None
         self.sent = 0
         self.pending = None  # response to send after discarding a small body
+        self.file = None  # FileResponse being streamed after the head
 
 
 class HttpServer:
@@ -166,6 +182,7 @@ class HttpServer:
         self.sock = None
         self.conn = None
         self._rx = bytearray(CHUNK)
+        self._tx = bytearray(CHUNK)
 
     def start(self):
         s = self.pool.socket(self.pool.AF_INET, self.pool.SOCK_STREAM)
@@ -306,6 +323,17 @@ class HttpServer:
             self._respond(c, Response(status, str(e)))
 
     def _respond(self, c, resp):
+        if isinstance(resp, FileResponse):
+            try:
+                c.file = open(resp.path, "rb")
+            except OSError as e:
+                self.log("http: cannot open %s (%s)" % (resp.path, e))
+                resp = Response(404, "not found")
+            else:
+                c.out = memoryview(resp.head(resp.size, resp.cache))
+                c.sent = 0
+                c.state = _Conn.SEND
+                return
         c.out = memoryview(resp.encode())
         c.sent = 0
         c.state = _Conn.SEND
@@ -316,6 +344,12 @@ class HttpServer:
             c.sent += n
             c.last = self.clock()
         if c.sent >= len(c.out):
+            if c.file is not None:
+                got = c.file.readinto(self._tx)
+                if got:
+                    c.out = memoryview(self._tx)[:got]
+                    c.sent = 0
+                    return True
             self._close()
         return bool(n)
 
@@ -325,6 +359,11 @@ class HttpServer:
             return
         if c.sink is not None:
             c.sink.abort()
+        if c.file is not None:
+            try:
+                c.file.close()
+            except OSError:
+                pass
         try:
             c.sock.close()
         except OSError:

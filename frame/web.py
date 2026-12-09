@@ -9,16 +9,20 @@ cross-site page cannot add a custom header without a CORS preflight, which
 this server never approves.
 
   GET  /                          the page
-  GET  /api/photos                {"photos": [{"name", "size"}], "free": bytes|null}
+  GET  /api/photos                {"photos": [{"name", "size", "thumb"}], "free": bytes|null}
+  GET  /api/photos/<name>         the photo
   PUT  /api/photos/<name>         raw JPEG body; streamed to .tmp, validated, renamed
-  POST /api/photos/<name>/delete
+  POST /api/photos/<name>/delete  also deletes its thumbnail
+  GET  /api/thumbs/<name>         the photo's thumbnail (404 if none)
+  PUT  /api/thumbs/<name>         a thumbnail the browser made; the frame
+                                  cannot make them quickly itself
 """
 
 import binascii
 import json
 import time
 
-from frame.httpd import BodySink, Response
+from frame.httpd import BodySink, FileResponse, Response
 from frame.store import StoreError
 
 REALM = 'Basic realm="Photo Frame", charset="UTF-8"'
@@ -73,6 +77,12 @@ class _UploadSink(BodySink):
         self.upload.abort()
 
 
+class _ThumbSink(_UploadSink):
+    def finish(self):
+        self.upload.commit()
+        return Response(201)
+
+
 class WebUI:
     def __init__(self, store, password, clock=time.monotonic, log=None):
         if not password:
@@ -96,10 +106,12 @@ class WebUI:
         if path == "/api/photos":
             if req.method != "GET":
                 return _error(405, "method not allowed")
-            photos = [{"name": n, "size": s} for n, s in self.store.entries()]
+            photos = [{"name": n, "size": s, "thumb": t} for n, s, t in self.store.entries()]
             return _json(200, {"photos": photos, "free": self.store.free_bytes()})
         if path.startswith("/api/photos/"):
             rest = path[len("/api/photos/"):]
+            if req.method == "GET":
+                return self._serve(self.store.photo_size(rest), self.store.photo_path(rest))
             if req.header(CSRF_HEADER) != "1":
                 return _error(403, "missing X-Frame-Request header")
             if rest.endswith("/delete"):
@@ -109,6 +121,16 @@ class WebUI:
             if req.method != "PUT":
                 return _error(405, "method not allowed")
             return self._upload(rest, req.content_length)
+        if path.startswith("/api/thumbs/"):
+            name = path[len("/api/thumbs/"):]
+            if req.method == "GET":
+                size = self.store.thumb_size(name) if self.store.photo_size(name) is not None else None
+                return self._serve(size, self.store.thumb_path(name))
+            if req.header(CSRF_HEADER) != "1":
+                return _error(403, "missing X-Frame-Request header")
+            if req.method != "PUT":
+                return _error(405, "method not allowed")
+            return self._upload_thumb(name, req.content_length)
         return _error(404, "not found")
 
     def _check_auth(self, req):
@@ -139,6 +161,24 @@ class WebUI:
         self.log("web: receiving %s (%d bytes)" % (name, length))
         return _UploadSink(upload)
 
+    def _serve(self, size, path):
+        if size is None:
+            return _error(404, "not found")
+        # Names are unique while a photo exists; the page adds ?v=<size> so a
+        # replaced photo gets a fresh URL.
+        return FileResponse(path, size, "image/jpeg", cache="private, max-age=86400")
+
+    def _upload_thumb(self, name, length):
+        if length is None:
+            return _error(411, "Content-Length required")
+        try:
+            upload = self.store.begin_thumb(name, length)
+        except StoreError as e:
+            return _error(e.status, str(e))
+        except OSError as e:
+            return _error(500, "cannot write to the card (%s)" % e)
+        return _ThumbSink(upload)
+
     def _delete(self, name):
         try:
             self.store.delete(name)
@@ -148,103 +188,172 @@ class WebUI:
         return Response(204)
 
 
-PAGE = """<!DOCTYPE html>
+PAGE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Photo Frame</title>
 <style>
-body{font:16px system-ui,sans-serif;margin:0 auto;max-width:46rem;padding:1rem;color:#222}
-h1{font-size:1.4rem}
-#drop{border:2px dashed #999;border-radius:8px;padding:1.5rem;text-align:center;margin:1rem 0}
+body{font:16px system-ui,sans-serif;margin:0 auto;max-width:64rem;padding:1rem;color:#222}
+h1{font-size:1.4rem;margin:.2rem 0}
+#drop{border:2px dashed #999;border-radius:8px;padding:1rem;text-align:center;margin:1rem 0}
 #drop.over{background:#eef}
-table{width:100%;border-collapse:collapse}
-td{padding:.35rem .25rem;border-bottom:1px solid #ddd;word-break:break-all}
-td.n{text-align:right;white-space:nowrap}
-button{font:inherit;padding:.2rem .6rem}
+#drop p{margin:.4rem 0}
+button{font:inherit;padding:.25rem .7rem}
 #status{min-height:1.5em}
 .err{color:#b00}
+.bar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:#fff;padding:.5rem 0;z-index:2}
+.bar .grow{flex:1}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.card{position:relative;aspect-ratio:1;background:#ddd;border-radius:6px;overflow:hidden;cursor:pointer;user-select:none}
+.card img{width:100%;height:100%;object-fit:cover;display:block}
+.card .name{position:absolute;top:0;left:0;right:0;padding:.35rem 2.1rem .9rem .45rem;font-size:.8rem;line-height:1.2;color:#fff;
+  background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,0));word-break:break-all;text-shadow:0 0 2px #000}
+.card input{position:absolute;top:.35rem;right:.35rem;width:1.25rem;height:1.25rem;margin:0;cursor:pointer}
+.card .size{position:absolute;bottom:.3rem;right:.45rem;color:#fff;font-size:.75rem;text-shadow:0 0 3px #000}
+.card.sel{outline:4px solid #2a6ee8;outline-offset:-4px}
+.card.sel img{opacity:.75}
 </style></head><body>
 <h1>Photo Frame</h1>
-<div id="drop"><p>Drop JPEG photos here, or</p>
-<input type="file" id="files" accept=".jpg,.jpeg,image/jpeg" multiple>
+<div id="drop"><p>Drop JPEG photos here, or <input type="file" id="files" accept=".jpg,.jpeg,image/jpeg" multiple></p>
 <p><label><input type="checkbox" id="full"> Upload at full size (slower to show, uses more card space)</label></p></div>
 <p id="status"></p>
-<p id="summary"></p>
-<table><tbody id="list"></tbody></table>
+<div class="bar"><span id="summary" class="grow"></span><span id="count"></span>
+<button id="all">Select all</button><button id="delsel" disabled>Delete selected</button></div>
+<div id="grid"></div>
 <script>
 const H={"X-Frame-Request":"1"};
 const $=id=>document.getElementById(id);
+const enc=encodeURIComponent;
 function mb(n){return (n/1048576).toFixed(1)+" MB";}
 function say(t,err){const s=$("status");s.textContent=t;s.className=err?"err":"";}
 function clean(name){
-  let base=name.replace(/\\.[^.]*$/,"").replace(/[^A-Za-z0-9._-]/g,"_").replace(/\\.\\.+/g,".");
+  let base=name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9._-]/g,"_").replace(/\.\.+/g,".");
   base=base.replace(/^[._]+/,"")||"photo";
   return base.slice(0,95)+".jpg";
 }
+let photos=[];
+const sel=new Set();
+const thumbs=new Map();  // name|size -> object URL, so a refresh doesn't fetch again
+let gen=0;
 async function refresh(){
   const r=await fetch("/api/photos");
   if(!r.ok){say("Could not load the photo list ("+r.status+")",true);return;}
-  const d=await r.json(), body=$("list");
-  body.textContent="";
-  for(const p of d.photos){
-    const tr=document.createElement("tr");
-    const a=document.createElement("td");a.textContent=p.name;
-    const b=document.createElement("td");b.className="n";b.textContent=mb(p.size);
-    const c=document.createElement("td");c.className="n";
-    const x=document.createElement("button");x.textContent="Delete";
-    x.onclick=()=>del(p.name);c.appendChild(x);
-    tr.append(a,b,c);body.appendChild(tr);
+  const d=await r.json();
+  photos=d.photos;
+  const names=new Set(photos.map(p=>p.name));
+  for(const n of [...sel])if(!names.has(n))sel.delete(n);
+  $("summary").textContent=photos.length+" photos"+(d.free==null?"":", "+mb(d.free)+" free");
+  render();
+}
+function render(){
+  const g=$("grid");g.textContent="";
+  const todo=[];
+  for(const p of photos){
+    const card=document.createElement("div");card.className="card"+(sel.has(p.name)?" sel":"");
+    const img=document.createElement("img");img.alt="";
+    const name=document.createElement("div");name.className="name";name.textContent=p.name;
+    const box=document.createElement("input");box.type="checkbox";box.checked=sel.has(p.name);
+    box.setAttribute("aria-label","Select "+p.name);
+    const size=document.createElement("div");size.className="size";size.textContent=mb(p.size);
+    const toggle=on=>{if(on)sel.add(p.name);else sel.delete(p.name);box.checked=on;card.classList.toggle("sel",on);bar();};
+    box.onclick=e=>{e.stopPropagation();toggle(box.checked);};
+    card.onclick=()=>toggle(!sel.has(p.name));
+    card.append(img,name,box,size);g.appendChild(card);
+    const url=thumbs.get(p.name+"|"+p.size);
+    if(url)img.src=url;else todo.push([p,img]);
   }
-  $("summary").textContent=d.photos.length+" photos"+(d.free==null?"":", "+mb(d.free)+" free");
+  bar();
+  loadThumbs(todo,++gen);
 }
-async function del(name){
-  if(!confirm("Delete "+name+"?"))return;
-  const r=await fetch("/api/photos/"+encodeURIComponent(name)+"/delete",{method:"POST",headers:H});
-  if(!r.ok){say("Delete failed: "+(await r.text()),true);}
-  refresh();
+function bar(){
+  $("count").textContent=sel.size?sel.size+" selected":"";
+  $("delsel").disabled=!sel.size;
+  $("all").textContent=photos.length&&sel.size==photos.length?"Select none":"Select all";
 }
-function put(file,name,i,n){
-  return new Promise(res=>{
-    const x=new XMLHttpRequest();
-    x.open("PUT","/api/photos/"+encodeURIComponent(name));
-    x.setRequestHeader("X-Frame-Request","1");
-    x.upload.onprogress=e=>say("Uploading "+i+"/"+n+": "+name+" "+Math.round(100*e.loaded/e.total)+"%");
-    x.onload=()=>res({ok:x.status==201,text:x.responseText});
-    x.onerror=()=>res({ok:false,text:"connection lost"});
-    x.send(file);
-  });
+// One request at a time: the frame serves a single connection.
+async function loadThumbs(list,g){
+  for(const [p,img] of list){
+    if(g!==gen)return;
+    try{
+      let blob=null;
+      if(p.thumb){const r=await fetch("/api/thumbs/"+enc(p.name)+"?v="+p.size);if(r.ok)blob=await r.blob();}
+      if(!blob){
+        // No thumbnail yet (copied onto the card directly): make one from
+        // the photo and give it to the frame for next time.
+        const r=await fetch("/api/photos/"+enc(p.name)+"?v="+p.size);if(!r.ok)continue;
+        blob=await makeThumb(await r.blob());if(!blob)continue;
+        await fetch("/api/thumbs/"+enc(p.name),{method:"PUT",headers:H,body:blob});
+      }
+      const url=URL.createObjectURL(blob);thumbs.set(p.name+"|"+p.size,url);img.src=url;
+    }catch(e){}
+  }
+}
+const SHORT=1280,LONG=4096,THUMB=320;
+async function scaled(src,s,quality){
+  let img;
+  try{img=await createImageBitmap(src);}catch(e){return null;}
+  const w=img.width,h=img.height,k=s(w,h);
+  if(k>=1&&src.type=="image/jpeg"&&quality>0.9){img.close();return src;}
+  const c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(w*Math.min(1,k)));c.height=Math.max(1,Math.round(h*Math.min(1,k)));
+  const x=c.getContext("2d");x.imageSmoothingQuality="high";
+  x.drawImage(img,0,0,c.width,c.height);img.close();
+  return await new Promise(r=>c.toBlob(r,"image/jpeg",quality));
 }
 // The frame decodes in software at about 1-2 MP/s, so a 12 MP original
 // takes several seconds per slide. Shrinking here to what the screen can
 // show (short side 1280, long side at most 4096 for panoramas) makes that
 // well under a second. createImageBitmap applies the EXIF orientation, so
 // the result is stored upright.
-const SHORT=1280,LONG=4096;
 async function shrink(file){
-  let img;
-  try{img=await createImageBitmap(file);}catch(e){return file;}
-  const w=img.width,h=img.height;
-  const s=Math.min(1,SHORT/Math.min(w,h),LONG/Math.max(w,h));
-  if(s>=1&&file.type=="image/jpeg"){img.close();return file;}
-  const c=document.createElement("canvas");
-  c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
-  const g=c.getContext("2d");g.imageSmoothingQuality="high";
-  g.drawImage(img,0,0,c.width,c.height);img.close();
-  const b=await new Promise(r=>c.toBlob(r,"image/jpeg",0.92));
-  return b||file;
+  return (await scaled(file,(w,h)=>Math.min(SHORT/Math.min(w,h),LONG/Math.max(w,h)),0.92))||file;
+}
+function makeThumb(src){return scaled(src,(w,h)=>THUMB/Math.min(w,h),0.8);}
+function put(url,body,label){
+  return new Promise(res=>{
+    const x=new XMLHttpRequest();
+    x.open("PUT",url);
+    x.setRequestHeader("X-Frame-Request","1");
+    x.upload.onprogress=e=>say(label+" "+Math.round(100*e.loaded/e.total)+"%");
+    x.onload=()=>res({ok:x.status==201,status:x.status,text:x.responseText});
+    x.onerror=()=>res({ok:false,text:"connection lost"});
+    x.send(body);
+  });
 }
 async function upload(files){
   let ok=0;const errs=[];
   for(let i=0;i<files.length;i++){
-    const f=files[i],name=clean(f.name);
-    let body=f;
-    if(!$("full").checked){say("Preparing "+(i+1)+"/"+files.length+": "+name);body=await shrink(f);}
-    const r=await put(body,name,i+1,files.length);
-    if(r.ok)ok++;else{let m=r.text;try{m=JSON.parse(m).error}catch(e){}errs.push(name+": "+m);}
+    const f=files[i],name=clean(f.name),label="Uploading "+(i+1)+"/"+files.length+": "+name;
+    say(label);
+    const body=$("full").checked?f:await shrink(f);
+    const r=await put("/api/photos/"+enc(name),body,label);
+    if(!r.ok){let m=r.text;try{m=JSON.parse(m).error}catch(e){}errs.push(name+": "+m);continue;}
+    ok++;
+    const t=await makeThumb(body);
+    if(t){await put("/api/thumbs/"+enc(name),t,label);thumbs.set(name+"|"+body.size,URL.createObjectURL(t));}
   }
   say(ok+" uploaded"+(errs.length?"; failed: "+errs.join("; "):""),errs.length>0);
   refresh();
 }
+async function delSelected(){
+  const names=photos.map(p=>p.name).filter(n=>sel.has(n));
+  if(!names.length||!confirm("Delete "+names.length+" photo"+(names.length>1?"s":"")+" from the frame?"))return;
+  let ok=0;const errs=[];
+  for(let i=0;i<names.length;i++){
+    say("Deleting "+(i+1)+"/"+names.length);
+    const r=await fetch("/api/photos/"+enc(names[i])+"/delete",{method:"POST",headers:H});
+    if(r.ok||r.status==404){ok++;sel.delete(names[i]);}
+    else{let m=await r.text();try{m=JSON.parse(m).error}catch(e){}errs.push(names[i]+": "+m);}
+  }
+  say(ok+" deleted"+(errs.length?"; failed: "+errs.join("; "):""),errs.length>0);
+  refresh();
+}
+$("all").onclick=()=>{
+  const all=photos.length&&sel.size==photos.length;
+  sel.clear();if(!all)for(const p of photos)sel.add(p.name);
+  render();
+};
+$("delsel").onclick=delSelected;
 $("files").onchange=e=>{upload([...e.target.files]);e.target.value="";};
 const d=$("drop");
 d.ondragover=e=>{e.preventDefault();d.className="over";};

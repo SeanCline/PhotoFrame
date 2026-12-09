@@ -3,6 +3,7 @@
 import base64
 import http.client
 import io
+import json
 import os
 import socket
 import threading
@@ -195,7 +196,7 @@ def test_unauthenticated_upload_is_refused_before_body(frame):
 def test_delete(frame):
     frame.request("PUT", "/api/photos/a.jpg", body=pillow_jpeg())
     assert frame.request("POST", "/api/photos/a.jpg/delete", csrf=False)[0] == 403
-    assert frame.request("GET", "/api/photos/a.jpg/delete")[0] == 405
+    assert frame.request("PUT", "/api/photos/a.jpg/delete", body=b"x")[0] in (400, 405)
     assert frame.request("POST", "/api/photos/zzz.jpg/delete")[0] == 404
     assert frame.request("POST", "/api/photos/a.jpg/delete")[0] == 204
     assert frame.photos() == [] and frame.changes == 2
@@ -221,7 +222,7 @@ def test_delete_cannot_escape(frame, path, tmp_path):
 
 def test_not_found_and_bad_requests(frame):
     assert frame.request("GET", "/frame.toml")[0] == 404
-    assert frame.request("GET", "/api/photos/a.jpg")[0] == 405
+    assert frame.request("GET", "/api/photos/a.jpg")[0] == 404
     c = socket.create_connection(("127.0.0.1", frame.port))
     c.sendall(b"garbage\r\n\r\n")
     assert c.recv(100).startswith(b"HTTP/1.1 400")
@@ -252,3 +253,65 @@ def test_store_prepare_clears_interrupted_upload(tmp_path):
 def test_empty_password_refused():
     with pytest.raises(ValueError):
         WebUI(None, "")
+
+
+def noise_jpeg(w, h):
+    buf = io.BytesIO()
+    Image.effect_noise((w, h), 80).convert("RGB").save(buf, "JPEG", quality=95)
+    return buf.getvalue()
+
+
+def test_photo_download_streams_whole_file(frame):
+    data = noise_jpeg(1600, 1200)  # about 1.5 MB: many CHUNKs
+    assert frame.request("PUT", "/api/photos/big.jpg", body=data)[0] == 201
+    status, body, r = frame.request("GET", "/api/photos/big.jpg?v=1")
+    assert status == 200 and body == data and r.getheader("Content-Type") == "image/jpeg"
+    assert "max-age" in r.getheader("Cache-Control")
+
+
+def test_photo_download_needs_auth(frame):
+    frame.request("PUT", "/api/photos/a.jpg", body=pillow_jpeg())
+    assert frame.request("GET", "/api/photos/a.jpg", auth=None)[0] == 401
+
+
+@pytest.mark.parametrize("path", ["/api/photos/..%2Fframe.toml", "/api/photos/../frame.toml",
+                                  "/api/thumbs/..%2Fframe.toml", "/api/photos/.tmp",
+                                  "/api/thumbs/..%2Fphotos%2Fa.jpg"])
+def test_downloads_cannot_escape(frame, path, tmp_path):
+    (tmp_path / "frame.toml").write_text("secret")
+    frame.request("PUT", "/api/photos/a.jpg", body=pillow_jpeg())
+    status, body, _ = frame.request("GET", path)
+    assert status in (400, 404) and b"secret" not in body
+
+
+def test_thumbnails(frame):
+    frame.request("PUT", "/api/photos/a.jpg", body=pillow_jpeg())
+    listing = json.loads(frame.request("GET", "/api/photos")[1])
+    assert listing["photos"][0]["thumb"] is False
+    assert frame.request("GET", "/api/thumbs/a.jpg")[0] == 404
+    thumb = pillow_jpeg(80, 60)
+    assert frame.request("PUT", "/api/thumbs/a.jpg", body=thumb, csrf=False)[0] == 403
+    assert frame.request("PUT", "/api/thumbs/a.jpg", body=thumb)[0] == 201
+    assert frame.request("PUT", "/api/thumbs/a.jpg", body=thumb)[0] == 201  # replaces
+    assert frame.request("GET", "/api/thumbs/a.jpg")[1] == thumb
+    assert json.loads(frame.request("GET", "/api/photos")[1])["photos"][0]["thumb"] is True
+    assert frame.changes == 1  # thumbnails don't disturb the slideshow
+    assert frame.request("PUT", "/api/thumbs/none.jpg", body=thumb)[0] == 404
+    assert frame.request("PUT", "/api/thumbs/a.jpg", body=b"not a jpeg")[0] == 415
+    assert frame.request("GET", "/api/thumbs/a.jpg")[1] == thumb  # bad upload left it alone
+    assert frame.request("PUT", "/api/thumbs/a.jpg", body=b"\xff\xd8" + bytes(300000))[0] == 413
+    assert frame.request("POST", "/api/photos/a.jpg/delete")[0] == 204
+    assert os.listdir(frame.store.thumb_dir) == [] and os.listdir(frame.store.tmp_dir) == []
+
+
+def test_prepare_drops_orphan_thumbnails(frame):
+    frame.request("PUT", "/api/photos/a.jpg", body=pillow_jpeg())
+    frame.request("PUT", "/api/thumbs/a.jpg", body=pillow_jpeg(80, 60))
+    os.remove(frame.store.photo_path("a.jpg"))  # deleted on a PC
+    frame.store.prepare()
+    assert os.listdir(frame.store.thumb_dir) == []
+
+
+def test_page_has_gallery(frame):
+    page = frame.request("GET", "/")[1].decode()
+    assert 'id="grid"' in page and "Delete selected" in page and "/api/thumbs/" in page
