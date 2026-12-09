@@ -20,15 +20,20 @@ desktop simulator. Nothing has run on the board yet.
 
 ## Open risks, roughly in order
 
-1. **Wi-Fi needs a custom CircuitPython build.** The P4 port builds without
-   ESP-Hosted by default. Board definitions with it turned on are in
-   `firmware/boards/`, with a GitHub Actions workflow, but no build has run
-   yet. This is the first thing to do once the repository is on GitHub.
+1. **Wi-Fi needs a custom CircuitPython build.** ESP-Hosted Wi-Fi works in
+   CircuitPython on Adafruit's Metro ESP32-P4, the one P4 board built with
+   it on ([issue #11682](https://github.com/adafruit/circuitpython/issues/11682)).
+   The Metro firmware can't be used here because its C6 is on different
+   pins. `firmware/boards/` has the same settings with this board's pins,
+   and a GitHub Actions workflow builds them, but no build has run yet.
    Without Wi-Fi the frame still works from the SD card.
-2. **ESP32-C6 co-processor firmware.** CircuitPython's ESP-Hosted host is
-   v2.12.x. If the factory C6 firmware is too old for it, the C6 needs
-   reflashing (ESPHome's `esp32_hosted` update, or esp-hosted's own OTA).
-   That is about an hour of work, not a blocker.
+2. **ESP32-C6 co-processor firmware.** The Metro ships with esp-hosted
+   2.12.11 on its C6 and works with CircuitPython's 2.12.x host. If
+   Guition's factory C6 firmware is much older, the C6 needs reflashing
+   (ESPHome's `esp32_hosted` update, or esp-hosted's own OTA). That's about
+   an hour of work, not a blocker. The same issue reports that Wi-Fi power
+   save makes the C6 miss broadcast and ARP frames, so devices on the
+   network can't reliably reach the board. The frame turns power save off.
 3. **Decode time.** TJpgDec runs in software on files read from the card.
    It is estimated at 5-10 s for a 12 MP original. The upload page now
    shrinks photos in the browser first (short side 1280 px), which cuts

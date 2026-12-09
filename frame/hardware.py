@@ -175,6 +175,14 @@ class Hardware:
         import wifi
         radio = wifi.radio
         radio.hostname = "photoframe"
+        # In power save the ESP-Hosted C6 misses broadcast and ARP frames, so
+        # phones intermittently cannot reach the web UI (CircuitPython issue
+        # 11682, worst with 6 GHz enabled on the router). The frame is mains
+        # powered; save nothing.
+        try:
+            radio.power_management = wifi.PowerManagement.NONE
+        except (AttributeError, NotImplementedError, ValueError):
+            pass
         radio.connect(ssid, password, timeout=20)
         self._radio = radio
         return socketpool.SocketPool(radio)
