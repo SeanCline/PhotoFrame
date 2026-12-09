@@ -1,0 +1,71 @@
+# Builds CircuitPython for the JC8012P4A1 with Wi-Fi (ESP-Hosted) enabled.
+# Stock ESP32-P4 builds leave ESP-Hosted off, so this board needs its own.
+#
+# Mirrors CircuitPython's own build-board-custom workflow: CircuitPython is
+# cloned into the workspace root (its composite actions expect that), this
+# repo is checked out beside it and its board folders are copied in.
+name: Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      circuitpython_ref:
+        description: CircuitPython commit or tag
+        default: fa2b6ebbdc010d86bd48dba18eb4f111bf60ddb5
+  push:
+    paths:
+      - firmware/**
+      - .github/workflows/firmware.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [guition_jc8012p4a1, guition_jc8012p4a1_rev3]
+    env:
+      CP_REF: ${{ inputs.circuitpython_ref || 'fa2b6ebbdc010d86bd48dba18eb4f111bf60ddb5' }}
+    steps:
+      - name: Clone CircuitPython
+        run: |
+          git clone --filter=tree:0 https://github.com/adafruit/circuitpython.git "$GITHUB_WORKSPACE"
+          git checkout "$CP_REF"
+      - name: Check out photo frame
+        uses: actions/checkout@v5
+        with:
+          path: photoframe
+      - name: Add board definitions
+        run: cp -r photoframe/firmware/boards/* ports/espressif/boards/
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Set up port
+        uses: ./.github/actions/deps/ports
+        with:
+          board: ${{ matrix.board }}
+          port: espressif
+      - name: Set up submodules
+        id: set-up-submodules
+        uses: ./.github/actions/deps/submodules
+        with:
+          action: cache
+          target: ${{ matrix.board }}
+      - name: Set up external
+        uses: ./.github/actions/deps/external
+        with:
+          action: cache
+          port: espressif
+      - name: Set up mpy-cross
+        if: steps.set-up-submodules.outputs.frozen == 'True'
+        uses: ./.github/actions/mpy_cross
+        with:
+          cp-version: ${{ steps.set-up-submodules.outputs.version }}
+          download: false
+      - name: Build
+        working-directory: ports/espressif
+        run: make -j$(nproc) BOARD=${{ matrix.board }} TRANSLATION=en_US
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.board }}
+          path: ports/espressif/build-${{ matrix.board }}/firmware.*
