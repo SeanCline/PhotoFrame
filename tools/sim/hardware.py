@@ -45,6 +45,9 @@ class SimDisplay:
 
     def _emit(self, kind, img):
         self.frames.append((kind, img))
+        # Tests look at the last few; a long `simulate run` would otherwise
+        # hold every screen it ever showed.
+        del self.frames[:-8]
         if self.on_frame:
             self.on_frame(kind, img)
 
