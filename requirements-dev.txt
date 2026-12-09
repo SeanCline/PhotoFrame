@@ -1,3 +1,4 @@
 pytest
 pillow
+numpy  # simulator (tools/sim)
 ziglang  # C compiler for tools/tjpgd_host

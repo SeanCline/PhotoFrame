@@ -1,0 +1,276 @@
+"""The frame's main loop: startup sequence and slideshow.
+
+Hardware is reached only through `hw` (frame/hardware.py on the device,
+tools/sim/hardware.py on the desktop), so this whole loop runs in the
+simulator and in tests. Nothing in here may stop the slideshow: every
+failure is logged and the frame carries on with what still works.
+
+startup: watchdog -> SD -> config -> display -> RTC -> Wi-Fi/NTP -> web UI
+loop:    web poll -> schedule -> show prepared photo when due -> prepare next
+"""
+
+from frame import config, geometry, library, schedule
+from frame.render import Renderer, RenderError
+from frame.store import PhotoStore
+from frame import jpeginfo
+
+WATCHDOG_S = 60
+SD_RETRY_S = 10
+WIFI_RETRY_S = 600
+NTP_EVERY_S = 24 * 3600
+SCHEDULE_CHECK_S = 20
+IDLE_SLEEP_S = 0.02
+WEB_BUDGET_S = 0.05
+MAX_SKIPS_PER_STEP = 5
+
+
+class App:
+    def __init__(self, hw, log):
+        self.hw = hw
+        self.log = log
+        self.cfg = None
+        self.display = None
+        self.renderer = None
+        self.store = None
+        self.playlist = None
+        self.rtc = None
+        self.pool = None
+        self.web = None
+        self.prepared = None  # name of the photo waiting in the back buffer
+        self.next_switch = 0
+        self.lit = None
+        self.skipped = set()
+        self.library_changed = False
+        self.message = None
+        self.last_ntp = None
+        self.last_wifi_try = None
+        self.last_schedule = None
+
+    # ---- startup -------------------------------------------------------
+
+    def start(self):
+        hw, log = self.hw, self.log
+        hw.watchdog_start(WATCHDOG_S)
+        root = self._mount_sd()
+        log.attach(root + "/frame.log")
+        log("frame starting")
+        self.cfg, problems = config.load(root + "/frame.toml")
+        for p in problems:
+            log("config: " + p)
+        cfg = self.cfg
+        self.display = hw.make_display(cfg.panel, cfg.orientation)
+        w, h = geometry.screen_size(cfg.orientation)
+        self.renderer = Renderer(hw.displayio, hw.bitmaptools, hw.jpegio, w, h)
+        self._init_clock()
+        self.store = PhotoStore(root, jpeginfo.inspect, on_change=self._on_library_change)
+        try:
+            self.store.prepare()
+        except OSError as e:
+            log("store: cannot prepare folders (%s)" % e)
+        self.playlist = library.Playlist(self.store.names(), shuffle=cfg.shuffle)
+        log("%d photos" % len(self.playlist))
+        self._network(hw.monotonic())
+        self._apply_schedule(hw.monotonic(), force=True)
+
+    def _mount_sd(self):
+        shown = False
+        while True:
+            self.hw.feed()
+            try:
+                return self.hw.mount_sd()
+            except OSError as e:
+                if not shown:
+                    self.log("sd: not mounted (%s); retrying" % e)
+                    shown = True
+                self.hw.boot_message("Insert the photo card")
+                self.hw.sleep(SD_RETRY_S)
+
+    def _init_clock(self):
+        try:
+            self.rtc = self.hw.rtc()
+            t = self.rtc.read() if self.rtc else None
+        except Exception as e:
+            self.log("rtc: unavailable (%s)" % e)
+            self.rtc, t = None, None
+        if t is None:
+            self.log("rtc: no valid time")
+            return
+        self.hw.set_utc(schedule.epoch_from_tuple(*t))
+        self.log("rtc: time set from RTC")
+
+    def _network(self, now):
+        cfg = self.cfg
+        if not cfg.wifi_ssid:
+            return
+        self.last_wifi_try = now
+        self.hw.feed()
+        try:
+            self.pool = self.hw.wifi_connect(cfg.wifi_ssid, cfg.wifi_password)
+        except Exception as e:
+            self.pool = None
+            self.log("wifi: not connected (%s)" % e)
+            return
+        self.hw.feed()
+        self.log("wifi: connected, address %s" % self.hw.address())
+        self._sync_time(now)
+        self._start_web()
+
+    def _sync_time(self, now):
+        from frame import sntp
+        try:
+            t = sntp.query(self.pool, self.cfg.ntp_server)
+        except Exception as e:
+            self.log("ntp: failed (%s)" % e)
+            return
+        self.last_ntp = now
+        self.hw.set_utc(t)
+        days = t // schedule.DAY
+        y, mo, d = schedule.civil_from_days(days)
+        secs = t - days * schedule.DAY
+        if self.rtc is not None:
+            try:
+                self.rtc.write(y, mo, d, secs // 3600, secs // 60 % 60, secs % 60,
+                               schedule.weekday(days))
+            except Exception as e:
+                self.log("rtc: write failed (%s)" % e)
+        self.log("ntp: time is %04d-%02d-%02d %02d:%02d UTC" % (y, mo, d, secs // 3600,
+                                                                 secs // 60 % 60))
+
+    def _start_web(self):
+        if self.web is not None:
+            return
+        if not self.cfg.web_password:
+            self.log("web: disabled (no web_password)")
+            return
+        from frame.httpd import HttpServer
+        from frame.web import WebUI
+        try:
+            server = HttpServer(self.pool, WebUI(self.store, self.cfg.web_password, log=self.log),
+                                port=getattr(self.hw, "web_port", 80),
+                                host=getattr(self.hw, "web_host", "0.0.0.0"), log=self.log,
+                                clock=self.hw.monotonic)
+            server.start()
+        except Exception as e:
+            self.log("web: cannot start (%s)" % e)
+            return
+        self.web = server
+        self.log("web: http://%s:%d/" % (self.hw.address(), server.port)
+                 if server.port != 80 else "web: http://%s/" % self.hw.address())
+
+    def _on_library_change(self):
+        self.library_changed = True
+
+    # ---- loop ------------------------------------------------------------
+
+    def run(self):
+        while True:
+            if not self.step():
+                self.hw.sleep(IDLE_SLEEP_S)
+
+    def step(self):
+        """One pass of the main loop. Returns True if it did real work."""
+        hw = self.hw
+        hw.feed()
+        now = hw.monotonic()
+        busy = self._poll_web()
+        if self.library_changed:
+            self.library_changed = False
+            self.skipped = set()
+            self.playlist.update(self.store.names())
+            self.log("library: %d photos" % len(self.playlist))
+        self._apply_schedule(now)
+        self._maintain_network(now)
+        if not self.lit:
+            return busy
+        if self.prepared is None:
+            # Decoding right after a switch hides its seconds inside the
+            # slide interval. At boot the first photo is due at once.
+            self._prepare_next()
+            busy = True
+        if self.prepared is not None and hw.monotonic() >= self.next_switch:
+            self.display.show_back()
+            self.message = None
+            self.next_switch = hw.monotonic() + self.cfg.seconds_per_photo
+            self.prepared = None
+            busy = True
+        return busy
+
+    def _poll_web(self):
+        if self.web is None:
+            return False
+        try:
+            return self.web.poll(WEB_BUDGET_S)
+        except Exception as e:
+            self.log("web: stopped after error (%s)" % e)
+            try:
+                self.web.stop()
+            except Exception:
+                pass
+            self.web = None
+            return False
+
+    def _prepare_next(self):
+        for _ in range(MAX_SKIPS_PER_STEP):
+            name = self.playlist.next()
+            if name is None or len(self.skipped) >= len(self.playlist):
+                self._no_photos()
+                return
+            if name in self.skipped:
+                continue
+            self.hw.feed()
+            t0 = self.hw.monotonic()
+            try:
+                info, plan = self.renderer.render(self.store.photo_path(name), self.display.back,
+                                                  self.cfg.portrait_mode)
+            except RenderError as e:
+                self.skipped.add(name)
+                self.log("skip %s: %s" % (name, e))
+                continue
+            finally:
+                self.hw.feed()
+            self.log("ready %s %dx%d o%d 1/%d %.2fx in %.1fs" % (
+                name, info.width, info.height, info.orientation, 1 << plan.shift,
+                plan.scale, self.hw.monotonic() - t0))
+            self.prepared = name
+            return
+
+    def _no_photos(self):
+        addr = self.hw.address() if self.web is not None else None
+        text = "No photos to show"
+        if addr:
+            text += "\nAdd some at http://%s/" % addr
+        if text != self.message:
+            self.message = text
+            self.display.show_message(text)
+            self.log(text.replace("\n", " - "))
+        self.next_switch = self.hw.monotonic() + SD_RETRY_S
+
+    def _apply_schedule(self, now, force=False):
+        if not force and self.last_schedule is not None and now - self.last_schedule < SCHEDULE_CHECK_S:
+            return
+        self.last_schedule = now
+        on = schedule.display_on_at(self.hw.utc(), self.cfg)
+        if on != self.lit:
+            self.lit = on
+            self.display.set_brightness(self.cfg.brightness if on else 0.0)
+            self.log("display %s" % ("on" if on else "off (schedule)"))
+
+    def _maintain_network(self, now):
+        if not self.cfg.wifi_ssid:
+            return
+        if self.pool is not None and not self.hw.wifi_connected():
+            self.log("wifi: connection lost")
+            self.pool = None
+            if self.web is not None:
+                try:
+                    self.web.stop()
+                except Exception:
+                    pass
+                self.web = None
+        if self.pool is None:
+            if self.last_wifi_try is None or now - self.last_wifi_try >= WIFI_RETRY_S:
+                self._network(now)
+            return
+        if self.last_ntp is None or now - self.last_ntp >= NTP_EVERY_S:
+            self.last_ntp = now  # one attempt per period even if it fails
+            self._sync_time(now)
