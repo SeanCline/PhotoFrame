@@ -9,7 +9,10 @@
 // sheet (about +-2 mm), in mm from the top-left corner as seen from behind.
 // MEASURE them with calipers before printing.
 //
-// openscad -o stand.stl -D 'part="print"' stand.scad   (prints on its side, no supports)
+// openscad -o stand.stl -D 'part="print"' stand.scad
+// Prints face down. The 45-degree wedge under the sweep makes it self-
+// supporting except where the sweep crosses the box cutout: slice with
+// supports on the build plate only, which puts them there and nowhere else.
 
 part = "stand";  // stand (as it stands) | print | frame (module, for previews) | check (must be empty)
 
@@ -45,12 +48,22 @@ module plate() linear_extrude(t)
 module sweep() {
     R = sweep * tan((90 - tilt) / 2);        // outer radius
     C = [-(sweep * sin(tilt) + R * cos(tilt)), R];
-    rotate([90, 0, 90]) linear_extrude(W - 2 * inset, center = true)
+    F = C + R * [cos(tilt), sin(tilt)];      // where it meets the frame's back
+    rotate([90, 0, 90]) linear_extrude(W - 2 * inset, center = true) {
         intersection() {
             translate(C) difference() { circle(R); circle(R - t); }
             // the part between the two tangent points, facing the bottom edge
             polygon([C, C + 2 * R * [0, -1], C + 2 * R * [1, -1], C + 2 * R * [cos(tilt), sin(tilt)]]);
         }
+        // Printed face down, the sweep leaves the plate almost flat and would
+        // need support until it turns 45 degrees. A 45-degree wedge fills
+        // under it to that point. Drawn with x along the plate toward the
+        // bottom edge and y away from the frame.
+        translate(F) rotate(tilt - 90) mirror([0, 1]) difference() {
+            polygon([[0, 0], [R * (sqrt(2) - 1), 0], R * [sin(45), 1 - cos(45)]]);
+            translate([0, R]) circle(R - t / 2);  // overlaps the sheet, so the two fuse
+        }
+    }
 }
 
 module cutters() {
@@ -79,6 +92,6 @@ assert(sweep > H - box[1] + clear && sweep < H - inserts_y[0] - head_d,
        "the sweep must meet the plate between the box and the top screws");
 
 if (part == "stand") stand();
-if (part == "print") translate([0, 0, W / 2 - inset]) rotate([0, 90, 0]) stand();
+if (part == "print") translate([0, -H / 2, 0]) rotate([-(90 + tilt), 0, 0]) stand();
 if (part == "frame") frame();
 if (part == "check") intersection() { stand(); translate([0, 0.01, 0]) frame(); }
