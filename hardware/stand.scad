@@ -26,7 +26,8 @@ inset = 3;      // plate edge inside the module outline
 clear = 2;      // around the box
 screw_d = 3.4;  head_d = 6.4;       // M3 countersunk (MEASURE thread)
 
-$fn = 64;
+$fs = $preview ? .5 : .1;
+$fa = $preview ? .5 : .1;
 
 function P(x, y) = [x - W / 2, H / 2 - y];  // back-view mm -> plate coordinates
 
