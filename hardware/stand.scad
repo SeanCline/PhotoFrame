@@ -17,8 +17,12 @@
 part = "stand";  // stand (as it stands) | print | frame (module, for previews) | check (must be empty)
 
 W = 242.8;  H = 158.7;              // module outline, spec sheet
-inserts_x = [14.7, 104.9, 228.1];   // MEASURE
-inserts_y = [14.2, 143.4];          // MEASURE
+// Corner inserts: 212.9 x 128.8 apart and centred, as in a third-party stand
+// made for this module (Guition_P4_10inch_Screen_Stand.stl), which agreed with
+// the photo to 0.5 mm. That stand uses only the corners, so the middle pair
+// is still from the photo alone.
+inserts_x = [14.95, 104.9, 227.85]; // MEASURE the middle one
+inserts_y = [14.95, 143.75];
 box = [52.4, 34.2, 189.8, 123.9];   // MEASURE electronics box: left, top, right, bottom
 box_depth = 10;                     // MEASURE how far the box sticks out
 
