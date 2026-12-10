@@ -27,7 +27,7 @@ tilt = 15;      // lean back from vertical
 sweep = 133;    // the sweep meets the plate this far up the frame, and the table this far behind it
 inset = 3;      // plate edge inside the module outline
 clear = 2;      // around the box
-fillet = 10;    // radius where the wedge under the sweep meets the plate
+fillet = 4;     // radius where the wedge under the sweep meets the plate
 screw_d = 3.4;  head_d = 6.4;       // M3 countersunk (MEASURE thread)
 
 $fs = $preview ? .5 : .1;
