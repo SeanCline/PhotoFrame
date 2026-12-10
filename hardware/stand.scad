@@ -27,6 +27,7 @@ tilt = 15;      // lean back from vertical
 sweep = 133;    // the sweep meets the plate this far up the frame, and the table this far behind it
 inset = 3;      // plate edge inside the module outline
 clear = 2;      // around the box
+fillet = 10;    // radius where the wedge under the sweep meets the plate
 screw_d = 3.4;  head_d = 6.4;       // M3 countersunk (MEASURE thread)
 
 $fs = $preview ? .5 : .1;
@@ -59,9 +60,19 @@ module sweep() {
         // need support until it turns 45 degrees. A 45-degree wedge fills
         // under it to that point. Drawn with x along the plate toward the
         // bottom edge and y away from the frame.
-        translate(F) rotate(tilt - 90) mirror([0, 1]) difference() {
-            polygon([[0, 0], [R * (sqrt(2) - 1), 0], R * [sin(45), 1 - cos(45)]]);
-            translate([0, R]) circle(R - t / 2);  // overlaps the sheet, so the two fuse
+        translate(F) rotate(tilt - 90) mirror([0, 1]) {
+            difference() {
+                polygon([[0, 0], [R * (sqrt(2) - 1), 0], R * [sin(45), 1 - cos(45)]]);
+                translate([0, R]) circle(R - t / 2);  // overlaps the sheet, so the two fuse
+            }
+            // Round the corner where the wedge meets the plate. The curve runs
+            // from flat on the plate to 45 degrees, so it needs no support.
+            V = [R * (sqrt(2) - 1) + t, t];
+            d = fillet / tan(22.5);              // corner to each tangent point
+            difference() {
+                polygon([V - [1, 1], V + [d, 0], V + d * [cos(45), sin(45)]]);
+                translate(V + [d, fillet]) circle(fillet);
+            }
         }
     }
 }
