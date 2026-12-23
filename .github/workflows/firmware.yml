@@ -97,7 +97,13 @@ jobs:
           # One image to write at 0x0, like the CircuitPython firmware.bin.
           cd build
           esptool.py --chip esp32c6 merge_bin -o "$GITHUB_WORKSPACE/esp32c6-hosted.bin" @flash_args
+          # The app alone, for tools/update_c6.py. It has to fit the app
+          # partitions of the firmware it replaces, which are 1536K in 2.1.
+          size=$(stat -c %s network_adapter.bin)
+          echo "network_adapter.bin: $size bytes"
+          test "$size" -le $((1536 * 1024))
+          cp network_adapter.bin "$GITHUB_WORKSPACE/esp32c6-hosted-ota.bin"
       - uses: actions/upload-artifact@v7
         with:
           name: esp32c6-hosted
-          path: esp32c6-hosted.bin
+          path: esp32c6-hosted*.bin
