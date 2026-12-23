@@ -22,12 +22,14 @@ import rtc
 from frame import panels, schedule
 
 BACKLIGHT_HZ = 1000  # what espframe drives the MP3202 EN pin at
+BOOT_BRIGHTNESS = 0.5
 
 
 class Display:
     """Two screen-sized bitmaps: one shown, one being drawn ("back")."""
 
     def __init__(self, panel_rev, orientation):
+        self.panel_rev, self.orientation = panel_rev, orientation
         p = panels.PANELS[panel_rev]
         # Panel reset is not handled by mipidsi; hold it released for good.
         self._reset = digitalio.DigitalInOut(board.LCD_RESET)
@@ -38,10 +40,10 @@ class Display:
         self._reset.value = True
         time.sleep(0.12)
 
-        bus = mipidsi.Bus(minimum_frequency=p["lane_mbps"] * 1000000, num_lanes=2)
+        self._bus = mipidsi.Bus(minimum_frequency=p["lane_mbps"] * 1000000, num_lanes=2)
         hs, vs = p["hsync"], p["vsync"]
-        fb = mipidsi.Display(
-            bus, p["init_sequence"],
+        self._fb = fb = mipidsi.Display(
+            self._bus, p["init_sequence"],
             width=panels.NATIVE_WIDTH, height=panels.NATIVE_HEIGHT,
             hsync_pulse_width=hs[0], hsync_back_porch=hs[1], hsync_front_porch=hs[2],
             vsync_pulse_width=vs[0], vsync_back_porch=vs[1], vsync_front_porch=vs[2],
@@ -106,6 +108,14 @@ class Display:
     def set_brightness(self, level):
         self._backlight.duty_cycle = int(max(0.0, min(1.0, level)) * 65535)
 
+    def deinit(self):
+        displayio.release_displays()
+        for part in (self._fb, self._bus, self._backlight, self._reset):
+            try:
+                part.deinit()
+            except (AttributeError, RuntimeError, ValueError):
+                pass  # already released along with the display
+
 
 class Hardware:
     displayio = displayio
@@ -114,6 +124,8 @@ class Hardware:
 
     def __init__(self):
         self._radio = None
+        self._display = None  # put up by boot_message, handed over by make_display
+        self._boot_text = None
         # Speaker amplifier off: audio is unused and a floating enable hisses.
         self._amp = digitalio.DigitalInOut(board.SPEAKER_ENABLE)
         self._amp.switch_to_output(False)
@@ -157,12 +169,30 @@ class Hardware:
         return "/sd"
 
     def boot_message(self, text):
-        # Before the config is read the panel revision is unknown, so early
-        # problems go to the serial console only.
         print(text)
+        if text == self._boot_text:
+            return
+        # The panel revision is set in frame.toml, which can't be read yet,
+        # so guess it from the build. If the guess is wrong the screen just
+        # stays dark, and make_display starts over with the configured one.
+        if self._display is None:
+            try:
+                self._display = Display(panels.resolve("auto", board.board_id), "landscape")
+                self._display.set_brightness(BOOT_BRIGHTNESS)
+            except Exception as e:  # the console still has the message
+                print("display: %s" % e)
+                return
+        self._display.show_message(text)
+        self._boot_text = text
 
     def make_display(self, panel_rev, orientation):
-        return Display(panels.resolve(panel_rev, board.board_id), orientation)
+        panel_rev = panels.resolve(panel_rev, board.board_id)
+        d, self._display = self._display, None
+        if d is not None:
+            if (d.panel_rev, d.orientation) == (panel_rev, orientation):
+                return d
+            d.deinit()
+        return Display(panel_rev, orientation)
 
     def rtc(self):
         import busio

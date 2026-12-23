@@ -208,7 +208,7 @@ def test_waits_for_sd_card(tmp_path):
     hw = LateCard(make_sd(tmp_path, {"a.jpg": pillow_jpeg()}), NOON_EDT, sd_present=False)
     log = Log()
     App(hw, log).start()
-    assert hw.messages == ["Insert the photo card"] and log.has("sd: not mounted")
+    assert hw.messages == ["Insert SD card."] and log.has("sd: not mounted")
 
 
 def test_rtc_time_used_and_ntp_failure_logged(tmp_path):
