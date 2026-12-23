@@ -12,7 +12,8 @@ cloud service, no account and no app. It also runs without Wi-Fi, straight
 from the card.
 
 `hardware/stand.scad` is a 3D-printable stand that screws to the back of
-the board.
+the board with six M2.5 button-head screws. There's 3 mm of plastic under
+each head, so about 6 mm long.
 
 ## What you need
 
