@@ -115,6 +115,8 @@ class Hardware:
 
     def __init__(self):
         self._radio = None
+        self._sd = None
+        self._vfs = None
         self._healthy = False
         # Speaker amplifier off: audio is unused and a floating enable hisses.
         self._amp = digitalio.DigitalInOut(board.SPEAKER_ENABLE)
@@ -161,11 +163,36 @@ class Hardware:
                            data=[board.SD_D0, board.SD_D1, board.SD_D2, board.SD_D3],
                            frequency=40000000)
         try:
-            storage.mount(storage.VfsFat(sd), "/sd")
+            vfs = storage.VfsFat(sd)
+            storage.mount(vfs, "/sd")
         except Exception:
             sd.deinit()  # or the next try finds the pins in use
             raise
+        self._sd, self._vfs = sd, vfs
         return "/sd"
+
+    def card_ok(self):
+        if self._sd is None:
+            return False
+        try:
+            # Straight from the card. A directory listing can come from the
+            # file system's cache and look fine when the card is dead.
+            self._sd.readblocks(0, bytearray(512))
+        except OSError:
+            return False
+        return True
+
+    def remount_sd(self):
+        import storage
+        sd, vfs = self._sd, self._vfs
+        self._sd = self._vfs = None
+        if sd is not None:
+            try:
+                storage.umount(vfs)
+            except OSError:
+                pass
+            sd.deinit()
+        return self.mount_sd()
 
     def boot_message(self, text):
         # Before the config is read the panel revision is unknown, so early

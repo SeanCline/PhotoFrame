@@ -226,6 +226,9 @@ own web workflow server as well.
   higher, and `"v1"` when it is lower.
 - **Errors and skipped photos** are written to `frame.log` on the SD card.
   You can also watch the serial console on the high-speed USB port.
+- **"Can't read the photo card".** The card stopped answering and the frame
+  can't get it back by itself. Unplug the frame for a few seconds: only
+  losing power resets the card. This doesn't delete any photos.
 - **Screen dark and no `CIRCUITPY` drive.** After three crashes in a row
   the frame stops restarting and stays in CircuitPython's safe mode, where
   the drive appears again. If it's stuck restarting before that, tap **RST**,
@@ -252,7 +255,7 @@ python -m venv .venv
 | --- | --- |
 | `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
-| `firmware/patches/` | fixes to CircuitPython that the build applies |
+| `firmware/patches/` | fixes to CircuitPython and ESP-IDF that the build applies |
 | `firmware/c6_updater/` | the ESP32-P4 program that updates the ESP32-C6, built by the same workflow |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |

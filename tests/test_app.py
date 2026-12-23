@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from frame import schedule, sntp
+from frame import jpeginfo, schedule, sntp
 from frame.app import App
 from jpegs import pillow_jpeg
 from tools.sim import hardware as sim
@@ -62,6 +62,9 @@ class Log:
 
     def attach(self, path):
         self.path = path
+
+    def detach(self):
+        self.path = None
 
     def __call__(self, msg):
         self.lines.append(msg)
@@ -258,3 +261,59 @@ def test_watchdog_started_and_fed(tmp_path):
     before = hw.fed
     run(app, hw, 10)
     assert hw.watchdog == 60 and hw.fed > before
+
+
+def fail_reads(monkeypatch, hw):
+    """While the card is hung, reading photos fails the way it does on the board."""
+    listdir, inspect = os.listdir, jpeginfo.inspect
+
+    def guard(real):
+        def f(path):
+            if hw.sd_hung:
+                raise OSError(5, "Input/output error")
+            return real(path)
+        return f
+
+    monkeypatch.setattr(os, "listdir", guard(listdir))
+    monkeypatch.setattr(jpeginfo, "inspect", guard(inspect))
+
+
+def test_card_that_stops_answering_is_remounted(tmp_path, monkeypatch):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600), "b.jpg": pillow_jpeg(600, 800)})
+    fail_reads(monkeypatch, hw)
+    run(app, hw, 5)
+    hw.sd_hung = True
+    run(app, hw, 100)
+    assert hw.remounts == 1 and log.has("card: stopped answering; mounted again")
+    assert log.path == hw.sd_root + "/frame.log"
+    assert not log.has("skip") and not log.has("No photos")
+    assert app.web is not None
+    assert {k for k, _ in hw.display.frames} == {"photo"} and len(hw.display.frames) >= 3
+
+
+def test_dead_card_says_so_and_recovers(tmp_path, monkeypatch):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
+    fail_reads(monkeypatch, hw)
+    run(app, hw, 5)
+    hw.sd_hung, hw.remount_fixes = True, False
+    run(app, hw, 100)
+    assert hw.display.frames[-1][0] == "message" and len(hw.display.frames) == 2
+    assert app.message.startswith("Can't read the photo card")
+    assert app.web is None and log.path is None and hw.remounts > 5
+    assert not log.has("skip") and not log.has("No photos")
+    hw.remount_fixes = True
+    run(app, hw, 15)
+    assert hw.display.frames[-1][0] == "photo" and app.web is not None
+
+
+def test_photo_is_not_skipped_for_a_card_failure(tmp_path, monkeypatch):
+    # The card fails between two checks, just as a photo is being read.
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
+    fail_reads(monkeypatch, hw)
+    hw.sd_hung = True
+    app.step()
+    assert app.skipped == set() and app.card_lost_at is None
+    app.step()
+    assert hw.remounts == 1 and app.card_lost_at is None
+    run(app, hw, 3)
+    assert hw.display.frames[-1][0] == "photo"

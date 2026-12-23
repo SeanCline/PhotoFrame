@@ -1,0 +1,266 @@
+diff --git a/components/esp_driver_sdmmc/include/esp_private/sd_host_private.h b/components/esp_driver_sdmmc/include/esp_private/sd_host_private.h
+index 21a0e71..c5e8646 100644
+--- a/components/esp_driver_sdmmc/include/esp_private/sd_host_private.h
++++ b/components/esp_driver_sdmmc/include/esp_private/sd_host_private.h
+@@ -200,6 +200,20 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
+  */
+ esp_err_t sd_host_slot_start_command(sd_host_sdmmc_slot_t *slot, sdmmc_hw_cmd_t cmd, uint32_t arg);
+ 
++/**
++ * @brief Bring the controller back to a clean state after a failed or aborted transaction
++ *
++ * This doesn't change the state of the card.
++ *
++ * @param[in] slot       SD Host Slot handle
++ *
++ * @return
++ *        - ESP_OK:              On success
++ *        - ESP_ERR_INVALID_ARG: Invalid arguments
++ *        - ESP_ERR_TIMEOUT:     Controller reset or clock update didn't complete
++ */
++esp_err_t sd_host_slot_reset_after_error(sd_host_sdmmc_slot_t *slot);
++
+ /*---------------------------------------------------------------
+                 Configuration APIs
+ ---------------------------------------------------------------*/
+diff --git a/components/esp_driver_sdmmc/src/sd_host_sdmmc.c b/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
+index 1ca23df..8bf85c8 100644
+--- a/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
++++ b/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
+@@ -1042,6 +1042,24 @@ static esp_err_t sd_host_reset(sd_host_sdmmc_ctlr_t *ctlr)
+     return ESP_OK;
+ }
+ 
++esp_err_t sd_host_slot_reset_after_error(sd_host_sdmmc_slot_t *slot)
++{
++    ESP_RETURN_ON_FALSE(slot, ESP_ERR_INVALID_ARG, TAG, "invalid argument: null pointer");
++    sd_host_sdmmc_ctlr_t *ctlr = slot->ctlr;
++
++    sdmmc_ll_stop_dma(ctlr->hal.dev);
++    ESP_RETURN_ON_ERROR(sd_host_reset(ctlr), TAG, "controller reset timed out");
++
++    // SDIO interrupt status is consumed by sd_host_slot_sdmmc_io_int_wait, keep it
++    sdmmc_ll_clear_interrupt(ctlr->hal.dev, ~(uint32_t)(SDMMC_INTMASK_IO_SLOT0 | SDMMC_INTMASK_IO_SLOT1));
++    sdmmc_ll_clear_idsts_interrupt(ctlr->hal.dev, 0xffffffff);
++    xQueueReset(ctlr->event_queue);
++
++    // After a controller reset, the CIU has to reload the clock settings
++    ESP_RETURN_ON_ERROR(sd_host_slot_clock_update_command(slot, false), TAG, "clock update after reset failed");
++    return ESP_OK;
++}
++
+ /*---------------------------------------------------------------
+                     Static: Clock
+ ---------------------------------------------------------------*/
+diff --git a/components/esp_driver_sdmmc/src/sd_trans_sdmmc.c b/components/esp_driver_sdmmc/src/sd_trans_sdmmc.c
+index b26e7e4..1ca7931 100644
+--- a/components/esp_driver_sdmmc/src/sd_trans_sdmmc.c
++++ b/components/esp_driver_sdmmc/src/sd_trans_sdmmc.c
+@@ -183,11 +183,14 @@ void sd_host_dma_prepare(sd_host_sdmmc_slot_t *slot, void *data_ptr, size_t data
+ ---------------------------------------------------------------*/
+ static bool cmd_needs_auto_stop(const sdmmc_command_t *cmd)
+ {
+-    /* SDMMC host needs an "auto stop" flag for the following commands: */
++    /* SDMMC host needs an "auto stop" flag for the following commands.
++     * CMD18 and CMD25 are left out: the card can miss the automatic CMD12, and
++     * nothing checks its response, so the card stays in the data state and
++     * every later transfer times out (espressif/esp-idf#19361). sdmmc_cmd.c
++     * sends their CMD12 as a command of its own.
++     */
+     return cmd->datalen > 0 &&
+-           (cmd->opcode == MMC_WRITE_BLOCK_MULTIPLE ||
+-            cmd->opcode == MMC_READ_BLOCK_MULTIPLE ||
+-            cmd->opcode == MMC_WRITE_DAT_UNTIL_STOP ||
++           (cmd->opcode == MMC_WRITE_DAT_UNTIL_STOP ||
+             cmd->opcode == MMC_READ_DAT_UNTIL_STOP);
+ }
+ 
+@@ -553,6 +556,13 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
+     // write command into hardware, this also sends the command to the card
+     ret = sd_host_slot_start_command(slot_ctx, hw_cmd, cmdinfo->arg);
+     if (ret != ESP_OK) {
++        // the command didn't reach the card, but DMA may be armed or the controller may be stuck
++        if (cmdinfo->data || ret == ESP_ERR_TIMEOUT) {
++            esp_err_t reset_ret = sd_host_slot_reset_after_error(slot_ctx);
++            if (reset_ret != ESP_OK) {
++                ESP_LOGE(TAG, "controller reset after failed command start failed (0x%x)", reset_ret);
++            }
++        }
+         goto out;
+     }
+     // process events until transfer is complete
+@@ -568,6 +578,14 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
+             break;
+         }
+     }
++    if (ret != ESP_OK || (cmdinfo->data && cmdinfo->error != ESP_OK)) {
++        // the controller can be left in the middle of a data transfer (DMA, FIFO and CIU state machines).
++        // Bringing the card out of the data state is done by the protocol layer.
++        esp_err_t reset_ret = sd_host_slot_reset_after_error(slot_ctx);
++        if (reset_ret != ESP_OK) {
++            ESP_LOGE(TAG, "controller reset after failed transaction failed (0x%x)", reset_ret);
++        }
++    }
+     if (ret == ESP_OK && (cmdinfo->flags & SCF_WAIT_BUSY)) {
+         if (!wait_for_busy_cleared(slot_ctx, cmdinfo->timeout_ms)) {
+             ret = ESP_ERR_TIMEOUT;
+@@ -578,7 +596,11 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
+     if (cmdinfo->data) {
+         bool needs_sync = esp_cache_get_line_size_by_addr(cmdinfo->data) > 0;
+         if (needs_sync) {
+-            ret = esp_cache_msync((void *)cmdinfo->data, cache_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
++            // Keep an earlier error: a transfer that timed out must not count as a success.
++            esp_err_t sync_ret = esp_cache_msync((void *)cmdinfo->data, cache_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
++            if (ret == ESP_OK) {
++                ret = sync_ret;
++            }
+             if (ret != ESP_OK) {
+                 goto out;
+             }
+diff --git a/components/sdmmc/sdmmc_cmd.c b/components/sdmmc/sdmmc_cmd.c
+index eb96225..06b3e7b 100644
+--- a/components/sdmmc/sdmmc_cmd.c
++++ b/components/sdmmc/sdmmc_cmd.c
+@@ -477,6 +477,52 @@ esp_err_t sdmmc_send_cmd_num_of_written_blocks(sdmmc_card_t* card, size_t* out_n
+     return err;
+ }
+ 
++/* Card states in a CMD13 response, SD spec 4.10.1 */
++#define CARD_STATE_DATA     5
++#define CARD_STATE_RCV      6
++
++static esp_err_t send_stop_transmission(sdmmc_card_t* card)
++{
++    /* No SCF_WAIT_BUSY: it polls once per RTOS tick, which makes writes several
++     * times slower. sdmmc_wait_for_idle() waits for the card instead. */
++    sdmmc_command_t cmd = {
++        .opcode = MMC_STOP_TRANSMISSION,
++        .flags = SCF_CMD_AC | SCF_RSP_R1B,
++        .timeout_ms = SDMMC_WRITE_CMD_TIMEOUT_MS,
++    };
++    return sdmmc_send_cmd(card, &cmd);
++}
++
++/* Take the card out of the data state after a transfer, whether it worked or
++ * not. Otherwise the card ignores every later transfer until it loses power. */
++static esp_err_t end_transfer(sdmmc_card_t* card, uint32_t opcode, esp_err_t err)
++{
++    if (err == ESP_OK && (opcode == MMC_READ_BLOCK_MULTIPLE || opcode == MMC_WRITE_BLOCK_MULTIPLE)) {
++        err = send_stop_transmission(card);
++    }
++    if (err != ESP_OK) {
++        uint32_t status = 0;
++        if (sdmmc_send_cmd_send_status(card, &status) == ESP_OK) {
++            uint32_t state = MMC_R1_CURRENT_STATE_STATUS(status);
++            if (state == CARD_STATE_DATA || state == CARD_STATE_RCV) {
++                send_stop_transmission(card);
++            }
++        }
++    }
++    return err;
++}
++
++/* Only worth another try if the card has recovered; if not, trying again
++ * just adds seconds of timeouts. */
++static bool can_retry(sdmmc_card_t* card, esp_err_t err)
++{
++    if (err == ESP_OK || err == ESP_ERR_INVALID_SIZE || err == ESP_ERR_INVALID_ARG || host_is_spi(card)) {
++        return false;
++    }
++    uint32_t status = 0;
++    return sdmmc_send_cmd_send_status(card, &status) == ESP_OK && sdmmc_ready_for_data(status);
++}
++
+ esp_err_t sdmmc_write_sectors(sdmmc_card_t* card, const void* src,
+         size_t start_block, size_t block_count)
+ {
+@@ -548,7 +594,7 @@ esp_err_t sdmmc_write_sectors(sdmmc_card_t* card, const void* src,
+     return err;
+ }
+ 
+-esp_err_t sdmmc_write_sectors_dma(sdmmc_card_t* card, const void* src,
++static esp_err_t write_sectors_dma_once(sdmmc_card_t* card, const void* src,
+         size_t start_block, size_t block_count, size_t buffer_len)
+ {
+     if (start_block + block_count > card->csd.capacity) {
+@@ -576,6 +622,9 @@ esp_err_t sdmmc_write_sectors_dma(sdmmc_card_t* card, const void* src,
+ 
+     uint32_t status = 0;
+     esp_err_t err = sdmmc_send_cmd(card, &cmd);
++    if (!host_is_spi(card)) {
++        err = end_transfer(card, cmd.opcode, err);
++    }
+     esp_err_t err_cmd13 = sdmmc_send_cmd_send_status(card, &status);
+ 
+     if (err != ESP_OK) {
+@@ -586,11 +635,12 @@ esp_err_t sdmmc_write_sectors_dma(sdmmc_card_t* card, const void* src,
+                 vTaskDelay(1); // when the host is in spi mode
+             }
+             size_t successfully_written_blocks = 0;
+-            err = sdmmc_send_cmd_num_of_written_blocks(card, &successfully_written_blocks);
+-            if (err == ESP_OK) {
++            // Keep err: the write failed even if the card can say how far it got.
++            esp_err_t err_acmd22 = sdmmc_send_cmd_num_of_written_blocks(card, &successfully_written_blocks);
++            if (err_acmd22 == ESP_OK) {
+                 ESP_LOGD(TAG, "%s: successfully wrote %zu blocks out of %zu", __func__, successfully_written_blocks, block_count);
+             } else {
+-                ESP_LOGE(TAG, "%s: sdmmc_send_cmd_num_of_written_blocks returned 0x%x", __func__, err);
++                ESP_LOGE(TAG, "%s: sdmmc_send_cmd_num_of_written_blocks returned 0x%x", __func__, err_acmd22);
+             }
+         }
+         if (err_cmd13 == ESP_OK) {
+@@ -640,6 +690,17 @@ esp_err_t sdmmc_write_sectors_dma(sdmmc_card_t* card, const void* src,
+     return ESP_OK;
+ }
+ 
++esp_err_t sdmmc_write_sectors_dma(sdmmc_card_t* card, const void* src,
++        size_t start_block, size_t block_count, size_t buffer_len)
++{
++    esp_err_t err = write_sectors_dma_once(card, src, start_block, block_count, buffer_len);
++    if (can_retry(card, err)) {
++        ESP_LOGW(TAG, "%s: error 0x%x at block %zu, trying again", __func__, err, start_block);
++        err = write_sectors_dma_once(card, src, start_block, block_count, buffer_len);
++    }
++    return err;
++}
++
+ esp_err_t sdmmc_read_sectors(sdmmc_card_t* card, void* dst,
+         size_t start_block, size_t block_count)
+ {
+@@ -710,7 +771,7 @@ esp_err_t sdmmc_read_sectors(sdmmc_card_t* card, void* dst,
+     }
+     return err;
+ }
+-esp_err_t sdmmc_read_sectors_dma(sdmmc_card_t* card, void* dst,
++static esp_err_t read_sectors_dma_once(sdmmc_card_t* card, void* dst,
+         size_t start_block, size_t block_count, size_t buffer_len)
+ {
+     if (start_block + block_count > card->csd.capacity) {
+@@ -737,6 +798,9 @@ esp_err_t sdmmc_read_sectors_dma(sdmmc_card_t* card, void* dst,
+ 
+     uint32_t status = 0;
+     esp_err_t err = sdmmc_send_cmd(card, &cmd);
++    if (!host_is_spi(card)) {
++        err = end_transfer(card, cmd.opcode, err);
++    }
+     esp_err_t err_cmd13 = sdmmc_send_cmd_send_status(card, &status);
+ 
+     if (err != ESP_OK) {
+@@ -764,6 +828,17 @@ esp_err_t sdmmc_read_sectors_dma(sdmmc_card_t* card, void* dst,
+     return ESP_OK;
+ }
+ 
++esp_err_t sdmmc_read_sectors_dma(sdmmc_card_t* card, void* dst,
++        size_t start_block, size_t block_count, size_t buffer_len)
++{
++    esp_err_t err = read_sectors_dma_once(card, dst, start_block, block_count, buffer_len);
++    if (can_retry(card, err)) {
++        ESP_LOGW(TAG, "%s: error 0x%x at block %zu, trying again", __func__, err, start_block);
++        err = read_sectors_dma_once(card, dst, start_block, block_count, buffer_len);
++    }
++    return err;
++}
++
+ esp_err_t sdmmc_erase_sectors(sdmmc_card_t* card, size_t start_sector,
+         size_t sector_count, sdmmc_erase_arg_t arg)
+ {

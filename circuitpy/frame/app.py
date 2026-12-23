@@ -16,6 +16,7 @@ from frame import jpeginfo
 
 WATCHDOG_S = 60
 SD_RETRY_S = 10
+CARD_CHECK_S = 10
 WIFI_RETRY_S = 600
 NTP_EVERY_S = 24 * 3600
 SCHEDULE_CHECK_S = 20
@@ -45,6 +46,8 @@ class App:
         self.last_ntp = None
         self.last_wifi_try = None
         self.last_schedule = None
+        self.last_card_check = 0
+        self.card_lost_at = None  # when the card stopped answering, or None
 
     # ---- startup -------------------------------------------------------
 
@@ -67,7 +70,12 @@ class App:
             self.store.prepare()
         except OSError as e:
             log("store: cannot prepare folders (%s)" % e)
-        self.playlist = library.Playlist(self.store.names(), shuffle=cfg.shuffle)
+        try:
+            names = self.store.names()
+        except OSError as e:
+            log("store: cannot list photos (%s)" % e)
+            names = []
+        self.playlist = library.Playlist(names, shuffle=cfg.shuffle)
         log("%d photos" % len(self.playlist))
         self._network(hw.monotonic())
         self._apply_schedule(hw.monotonic(), force=True)
@@ -137,7 +145,7 @@ class App:
                                                                  secs // 60 % 60))
 
     def _start_web(self):
-        if self.web is not None:
+        if self.web is not None or self.card_lost_at is not None:
             return
         if not self.cfg.web_password:
             self.log("web: disabled (no web_password)")
@@ -173,14 +181,12 @@ class App:
         hw.feed()
         now = hw.monotonic()
         busy = self._poll_web()
-        if self.library_changed:
-            self.library_changed = False
-            self.skipped = set()
-            self.playlist.update(self.store.names())
-            self.log("library: %d photos" % len(self.playlist))
+        self._check_card(now)
+        if self.library_changed and self.card_lost_at is None:
+            self._update_library()
         self._apply_schedule(now)
         self._maintain_network(now)
-        if not self.lit:
+        if not self.lit or self.card_lost_at is not None:
             return busy
         if self.prepared is None:
             # Decoding right after a switch hides its seconds inside the
@@ -195,6 +201,65 @@ class App:
             busy = True
         return busy
 
+    def _update_library(self):
+        try:
+            names = self.store.names()
+        except OSError as e:
+            self.log("store: cannot list photos (%s)" % e)
+            self.last_card_check = None
+            return
+        self.library_changed = False
+        self.skipped = set()
+        self.playlist.update(names)
+        self.log("library: %d photos" % len(self.playlist))
+
+    def _check_card(self, now):
+        """Remount a card that has stopped answering, for as long as it takes."""
+        if self.last_card_check is not None and now - self.last_card_check < CARD_CHECK_S:
+            return
+        self.last_card_check = now
+        self.hw.feed()
+        if self.card_lost_at is None:
+            if self.hw.card_ok():
+                return
+            self.card_lost_at = now
+            self.log("card: stopped answering")
+            self.log.detach()
+            # An open download or upload would hold a file on the old mount.
+            self._stop_web()
+        self.hw.feed()
+        try:
+            root = self.hw.remount_sd()
+        except (OSError, RuntimeError) as e:
+            self.log("card: cannot mount (%s); retrying" % e)
+            self._card_message()
+            return
+        self.hw.feed()
+        lost, self.card_lost_at = self.card_lost_at, None
+        self.log.attach(root + "/frame.log")
+        self.log("card: stopped answering; mounted again after %ds" % (self.hw.monotonic() - lost))
+        if self.message is not None:
+            self.message = None
+            self.next_switch = 0  # replace the message at once
+        self.library_changed = True  # it may be a different card
+        if self.pool is not None:
+            self._start_web()
+
+    def _card_message(self):
+        text = "Can't read the photo card\nUnplug the frame, then plug it back in"
+        if text != self.message:
+            self.message = text
+            self.display.show_message(text)
+
+    def _stop_web(self):
+        if self.web is None:
+            return
+        try:
+            self.web.stop()
+        except Exception:
+            pass
+        self.web = None
+
     def _poll_web(self):
         if self.web is None:
             return False
@@ -202,11 +267,7 @@ class App:
             return self.web.poll(WEB_BUDGET_S)
         except Exception as e:
             self.log("web: stopped after error (%s)" % e)
-            try:
-                self.web.stop()
-            except Exception:
-                pass
-            self.web = None
+            self._stop_web()
             return False
 
     def _prepare_next(self):
@@ -223,6 +284,9 @@ class App:
                 info, plan = self.renderer.render(self.store.photo_path(name), self.display.back,
                                                   self.cfg.portrait_mode)
             except RenderError as e:
+                if not self.hw.card_ok():
+                    self.last_card_check = None  # the card is at fault, not the photo
+                    return
                 self.skipped.add(name)
                 self.log("skip %s: %s" % (name, e))
                 continue
@@ -261,12 +325,7 @@ class App:
         if self.pool is not None and not self.hw.wifi_connected():
             self.log("wifi: connection lost")
             self.pool = None
-            if self.web is not None:
-                try:
-                    self.web.stop()
-                except Exception:
-                    pass
-                self.web = None
+            self._stop_web()
         if self.pool is None:
             if self.last_wifi_try is None or now - self.last_wifi_try >= WIFI_RETRY_S:
                 self._network(now)

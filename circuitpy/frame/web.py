@@ -98,6 +98,13 @@ class WebUI:
         denied = self._check_auth(req)
         if denied is not None:
             return denied
+        try:
+            return self._route(req)
+        except OSError as e:
+            self.log("web: cannot read the card (%s)" % e)
+            return _error(500, "the frame can't read its photo card; try again in a minute")
+
+    def _route(self, req):
         path = req.path
         if path == "/" or path == "/index.html":
             if req.method != "GET":
@@ -237,7 +244,10 @@ const thumbs=new Map();  // name|size -> object URL, so a refresh doesn't fetch 
 let gen=0;
 async function refresh(){
   const r=await fetch("/api/photos");
-  if(!r.ok){say("Could not load the photo list ("+r.status+")",true);return;}
+  if(!r.ok){
+    let m=r.status;try{m=(await r.json()).error}catch(e){}
+    say("Could not load the photo list: "+m,true);return;
+  }
   const d=await r.json();
   photos=d.photos;
   const names=new Set(photos.map(p=>p.name));

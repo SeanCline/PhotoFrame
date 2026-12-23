@@ -99,6 +99,15 @@ def test_page_and_empty_list(frame):
     assert status == 200 and b'"photos": []' in body
 
 
+def test_unreadable_card_is_an_error_not_an_empty_list(frame, monkeypatch):
+    def dead(path):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(os, "listdir", dead)
+    status, body, _ = frame.request("GET", "/api/photos")
+    assert status == 500 and b"photo card" in body
+
+
 def test_upload_valid_photo(frame):
     data = pillow_jpeg(640, 480, orientation=6)
     status, body, _ = frame.request("PUT", "/api/photos/PXL_1.jpg", body=data)

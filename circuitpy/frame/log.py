@@ -25,6 +25,10 @@ class Log:
         except OSError:
             self.size = 0
 
+    def detach(self):
+        """Console only. Without the card, /sd is a folder on CIRCUITPY."""
+        self.path = None
+
     def __call__(self, msg):
         line = "%s %s" % (self.clock_text(), msg)
         try:

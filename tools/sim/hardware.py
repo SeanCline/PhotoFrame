@@ -108,6 +108,9 @@ class SimHardware:
         self.fed = 0
         self.messages = []
         self.connected = False
+        self.sd_hung = False
+        self.remount_fixes = True
+        self.remounts = 0
 
     # time
     def monotonic(self):
@@ -137,6 +140,17 @@ class SimHardware:
         if not self.sd_present:
             raise OSError("no card")
         return self.sd_root
+
+    def card_ok(self):
+        return self.sd_present and not self.sd_hung
+
+    def remount_sd(self):
+        self.remounts += 1
+        if self.remount_fixes:
+            self.sd_hung = False
+        if self.sd_hung:
+            raise OSError("card does not answer")
+        return self.mount_sd()
 
     def boot_message(self, text):
         self.messages.append(text)

@@ -48,6 +48,13 @@ jobs:
         with:
           board: ${{ matrix.board }}
           port: espressif
+      # The IDF tree is cached after the build, so with these patches already in
+      # it. Start from clean copies or they won't apply a second time.
+      - name: Patch ESP-IDF
+        working-directory: ports/espressif/esp-idf
+        run: |
+          git checkout -- components/esp_driver_sdmmc components/sdmmc
+          git apply -v "$GITHUB_WORKSPACE"/photoframe/firmware/patches/esp-idf/*.patch
       - name: Set up submodules
         id: set-up-submodules
         uses: ./.github/actions/deps/submodules

@@ -143,10 +143,9 @@ class PhotoStore:
                 _remove_quietly(_join(self.thumb_dir, name))
 
     def names(self):
-        try:
-            return library.list_photos(os.listdir(self.photo_dir))
-        except OSError:
-            return []
+        """The photos. Raises OSError if the card can't be read: that must not
+        look like a card with no photos on it."""
+        return library.list_photos(os.listdir(self.photo_dir))
 
     def photo_path(self, name):
         return _join(self.photo_dir, name)
