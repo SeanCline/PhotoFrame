@@ -258,32 +258,3 @@ def test_watchdog_started_and_fed(tmp_path):
     before = hw.fed
     run(app, hw, 10)
     assert hw.watchdog == 60 and hw.fed > before
-
-
-def c6_image():
-    head = bytearray(112)
-    head[0], head[1], head[12] = 0xE9, 1, 13
-    head[28:32] = (80).to_bytes(4, "little")
-    head[32:36] = (0xABCD5432).to_bytes(4, "little")
-    head[48:55] = b"2.12.13"
-    head[80:95] = b"network_adapter"
-    return bytes(head) + bytes(16)
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_c6_update_at_startup(tmp_path, fails):
-    root = make_sd(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
-    with open(os.path.join(root, "esp32c6-hosted-ota.bin"), "wb") as f:
-        f.write(c6_image())
-    hw, log = sim.SimHardware(root, NIGHT_EDT), Log()
-    hw.c6 = "esp32c6 ESP-Hosted 2.3.2"
-    hw.c6_error = OSError("timed out") if fails else None
-    app = App(hw, log)
-    if fails:
-        app.start()  # carries on as before
-        assert log.has("c6: not updated") and log.has("wifi: connected")
-        assert app.lit is False
-    else:
-        with pytest.raises(sim.SimReset):
-            app.start()
-        assert not log.has("wifi:")

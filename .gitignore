@@ -10,3 +10,8 @@ tools/tjpgd_host/*.pdb
 *.png
 !docs/**/*.png
 reference/
+firmware/c6_updater/build/
+firmware/c6_updater/managed_components/
+firmware/c6_updater/sdkconfig
+firmware/c6_updater/dependencies.lock
+firmware/c6_updater/network_adapter.bin

@@ -97,13 +97,53 @@ jobs:
           # One image to write at 0x0, like the CircuitPython firmware.bin.
           cd build
           esptool.py --chip esp32c6 merge_bin -o "$GITHUB_WORKSPACE/esp32c6-hosted.bin" @flash_args
-          # The app alone, for the frame to install (frame/c6.py). It has to fit the app
-          # partitions of the firmware it replaces, which are 1536K in 2.1.
-          size=$(stat -c %s network_adapter.bin)
-          echo "network_adapter.bin: $size bytes"
-          test "$size" -le $((1536 * 1024))
-          cp network_adapter.bin "$GITHUB_WORKSPACE/esp32c6-hosted-ota.bin"
+          # The updater writes the app alone. It has to fit the app partitions
+          # of the firmware it replaces, which are 1536K in ESP-Hosted 2.1.
+          test "$(stat -c %s network_adapter.bin)" -le $((1536 * 1024))
       - uses: actions/upload-artifact@v7
         with:
           name: esp32c6-hosted
-          path: esp32c6-hosted*.bin
+          path: esp32c6-hosted.bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: esp32c6-app
+          path: esp-hosted/slave/build/network_adapter.bin
+          retention-days: 1  # only for the job below
+
+  # A program for the ESP32-P4 that updates the C6 over the board's own
+  # wiring, with the coprocessor firmware above built in.
+  c6_updater:
+    needs: coprocessor
+    runs-on: ubuntu-24.04
+    # Has to know the P4 v3.x settings in firmware/boards.
+    container: espressif/idf:v5.5.6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: guition_jc8012p4a1
+            artifact: c6_updater
+          - board: guition_jc8012p4a1_rev3
+            artifact: c6_updater_rev3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: esp32c6-app
+          path: firmware/c6_updater
+      - name: Build
+        shell: bash
+        working-directory: firmware/c6_updater
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;../boards/${{ matrix.board }}/sdkconfig" set-target esp32p4
+          idf.py build
+          grep -E "ESP32P4_REV_MIN_FULL|SELECTS_REV|SLAVE_IDF_TARGET_|ESP_HOSTED_SDIO_(PIN|GPIO|SLOT|BUS|RESET|CLOCK)" sdkconfig
+          cd build
+          esptool.py --chip esp32p4 merge_bin -o "$GITHUB_WORKSPACE/c6-updater.bin" @flash_args
+          # CIRCUITPY starts here and must survive flashing this.
+          test "$(stat -c %s "$GITHUB_WORKSPACE/c6-updater.bin")" -le $((0x450000))
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: c6-updater.bin

@@ -1,0 +1,5 @@
+# Ends before 0x450000, where CircuitPython keeps the CIRCUITPY drive, so that
+# flashing this and then CircuitPython again leaves the drive's files alone.
+# Name,  Type, SubType, Offset,  Size
+nvs,     data, nvs,     0x9000,  0x6000
+factory, app,  factory, 0x10000, 0x400000

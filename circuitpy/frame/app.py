@@ -5,7 +5,7 @@ tools/sim/hardware.py on the desktop), so this whole loop runs in the
 simulator and in tests. Nothing in here may stop the slideshow: every
 failure is logged and the frame carries on with what still works.
 
-startup: watchdog -> SD -> config -> display -> RTC -> C6 update -> Wi-Fi/NTP -> web UI
+startup: watchdog -> SD -> config -> display -> RTC -> Wi-Fi/NTP -> web UI
 loop:    web poll -> schedule -> show prepared photo when due -> prepare next
 """
 
@@ -69,7 +69,6 @@ class App:
             log("store: cannot prepare folders (%s)" % e)
         self.playlist = library.Playlist(self.store.names(), shuffle=cfg.shuffle)
         log("%d photos" % len(self.playlist))
-        self._update_c6(root)
         self._network(hw.monotonic())
         self._apply_schedule(hw.monotonic(), force=True)
 
@@ -98,18 +97,6 @@ class App:
             return
         self.hw.set_utc(schedule.epoch_from_tuple(*t))
         self.log("rtc: time set from RTC")
-
-    def _update_c6(self, root):
-        from frame import c6
-
-        def notify(text):
-            # Lit even when the schedule says off: pulling the plug on a dark
-            # frame is easy.
-            self.display.show_message(text)
-            self.display.set_brightness(self.cfg.brightness)
-
-        if c6.update(self.hw, root, self.log, notify):
-            self.hw.reset()
 
     def _network(self, now):
         cfg = self.cfg

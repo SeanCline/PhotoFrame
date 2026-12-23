@@ -20,7 +20,7 @@ each head, so about 6 mm long.
 - A Guition JC8012P4A1 board.
 - A microSD card, FAT32-formatted.
 - Python 3 on a computer, with `pip install esptool`.
-- Only if the Wi-Fi chip can't be updated from the SD card: a 3.3 V
+- Only to back up the Wi-Fi chip's firmware or to flash it directly: a 3.3 V
   USB-serial adapter (CP2102, CH340, FT232 or similar) and four or five
   jumper wires.
 
@@ -32,7 +32,7 @@ To tell them apart, plug each in and watch Device Manager (or `ls /dev/tty*`):
 | Port | Wired to | Shows up as | Use it for |
 | --- | --- | --- | --- |
 | UART | a CH340 to the P4's UART0 | `USB-SERIAL CH340 (COMx)` | esptool, every step below |
-| USB (high speed) | the P4's USB 2.0 OTG | nothing until CircuitPython runs, then the `CIRCUITPY` drive | step 4 onward |
+| USB (high speed) | the P4's USB 2.0 OTG | nothing until CircuitPython runs, then the `CIRCUITPY` drive | step 5 onward |
 | USB1 (full speed) | the P4's own USB serial/JTAG | `USB JTAG/serial debug unit` (also a COM port) | not needed |
 
 The ESP32 chips have no DFU mode. esptool talks to their ROM bootloader
@@ -51,7 +51,8 @@ run's summary page:
 | --- | --- |
 | `guition_jc8012p4a1` | CircuitPython for ESP32-P4 chips that report revision v1.x |
 | `guition_jc8012p4a1_rev3` | CircuitPython for ESP32-P4 chips that report revision v3.x |
-| `esp32c6-hosted` | Wi-Fi firmware for the ESP32-C6 (ESP-Hosted 2.12.13) |
+| `c6_updater`, `c6_updater_rev3` | installs the Wi-Fi firmware on the ESP32-C6; for ESP32-P4 v1.x and v3.x |
+| `esp32c6-hosted` | the Wi-Fi firmware by itself (ESP-Hosted 2.12.13), for flashing through CN5 |
 
 The two chip revisions need different builds; a build for one won't boot on
 the other. To find out which one you have, connect the board's USB-serial
@@ -84,7 +85,76 @@ esptool --port COM5 erase-flash
 
 To put the demo back later: `esptool --port COM5 write-flash 0x0 p4-factory.bin`.
 
-### 3. Flash CircuitPython to the ESP32-P4
+### 3. Flash the ESP32-C6
+
+The ESP32-P4 has no radio. Wi-Fi goes through the ESP32-C6, which runs
+Espressif's ESP-Hosted firmware. CircuitPython's driver has to match the
+version on the C6. Boards have shipped with 2.3.2, which is too old to
+connect, so replace it with the one built alongside the CircuitPython
+firmware.
+
+The updater is a program for the ESP32-P4 that does this over the board's own
+wiring. Use the artifact that matches the revision from step 1:
+
+```
+esptool --port COM5 write-flash 0x0 c6-updater.bin
+```
+
+Then open the same port in a serial terminal at 115200 baud. The update takes
+a minute or two and restarts the board once. Keep the power on until this
+appears, then go on to step 4:
+
+```
+*** DONE: the C6 runs ESP-Hosted 2.12.13. Now flash CircuitPython to the ESP32-P4. ***
+```
+
+This only has to be done once. It also works on a board that already runs the
+frame: flash the updater without erasing, then CircuitPython again. The files
+on `CIRCUITPY` stay.
+
+Guition's C6 firmware can't be read back this way. If you want to be able to
+restore it, make a copy first, as described next.
+
+#### Through CN5 instead
+
+This needs a USB-serial adapter, but works whatever state the C6 is in.
+
+The C6 is programmed through **CN5**, a 2×3 header (or pads) beside it.
+Pin 1 has the square pad:
+
+| CN5 pin | Signal | Connect to |
+| --- | --- | --- |
+| 1 | 3V3 | nothing; the board powers itself |
+| 2 | GND | adapter GND |
+| 3 | C6 TX | adapter RX |
+| 4 | C6 RX | adapter TX |
+| 5 | IO9 (boot) | GND while flashing |
+| 6 | EN (reset) | touch to GND briefly to reset |
+
+1. Power the board from any of its USB ports. Leave the ESP32-P4 erased, as
+   step 2 left it. The P4 also drives the C6's reset line, and CircuitPython
+   would interfere.
+2. Connect GND, TX and RX as above. Connect pin 5 to GND.
+3. Touch pin 6 to GND and release it. The C6 is now waiting for esptool.
+4. Back up Guition's C6 firmware, using the adapter's port:
+
+   ```
+   esptool --chip esp32c6 --port COM7 --before no-reset read-flash 0 ALL c6-factory.bin
+   ```
+
+5. Flash ours:
+
+   ```
+   esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin
+   ```
+
+6. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
+   starts. Disconnect the adapter.
+
+The factory demo expects the factory C6 firmware, so restore `c6-factory.bin`
+the same way if you put `p4-factory.bin` back.
+
+### 4. Flash CircuitPython to the ESP32-P4
 
 Use the build that matches the revision from step 1:
 
@@ -94,7 +164,7 @@ esptool --port COM5 write-flash 0x0 firmware.bin
 
 Tap **RST** when it finishes.
 
-### 4. Copy the frame onto it
+### 5. Copy the frame onto it
 
 Connect the board's high-speed USB port. A drive called `CIRCUITPY`
 appears. From this repository, run:
@@ -108,7 +178,7 @@ point). The script only copies files: `circuitpy/` in this repository is
 laid out exactly as the drive should be, so dragging its contents onto
 `CIRCUITPY` works just as well. No CircuitPython libraries are needed.
 
-### 5. Set up the SD card
+### 6. Set up the SD card
 
 With the SD card in this computer, run:
 
@@ -148,62 +218,6 @@ Leave `CIRCUITPY_WIFI_SSID` and `CIRCUITPY_WEB_API_PASSWORD` out of
 CircuitPython's `settings.toml`. If they are set, CircuitPython opens its
 own web workflow server as well.
 
-### 6. Update the ESP32-C6
-
-The ESP32-P4 has no radio. Wi-Fi goes through the ESP32-C6, which runs
-Espressif's ESP-Hosted firmware. Boards have shipped with ESP-Hosted 2.3.2,
-which CircuitPython's 2.12.13 driver can talk to but not connect with.
-
-Copy `esp32c6-hosted-ota.bin` from the `esp32c6-hosted` artifact to the top
-folder of the SD card. When the frame starts and finds it newer than what
-the C6 runs, it installs it, showing the progress on the screen, and
-restarts. Keep the power on meanwhile. The file can stay on the card.
-
-This replaces Guition's firmware on the C6. To be able to put that back,
-make a copy first as described next. `tools/wifi_test.py`, run on the board
-from [Thonny](https://thonny.org), shows the C6's version and tries to
-connect.
-
-#### If the update doesn't work
-
-`frame.log` on the card says why. The frame gives up on a version after three
-tries; delete `esp32c6-hosted-ota.tried` from the card to try again.
-
-The C6 is programmed through **CN5**, a 2×3 header (or pads) beside it.
-Pin 1 has the square pad:
-
-| CN5 pin | Signal | Connect to |
-| --- | --- | --- |
-| 1 | 3V3 | nothing; the board powers itself |
-| 2 | GND | adapter GND |
-| 3 | C6 TX | adapter RX |
-| 4 | C6 RX | adapter TX |
-| 5 | IO9 (boot) | GND while flashing |
-| 6 | EN (reset) | touch to GND briefly to reset |
-
-1. Power the board from any of its USB ports. Erase the ESP32-P4 as in
-   step 2 first, and redo steps 3 and 4 afterwards. The P4 also drives the
-   C6's reset line, and CircuitPython would interfere.
-2. Connect GND, TX and RX as above. Connect pin 5 to GND.
-3. Touch pin 6 to GND and release it. The C6 is now waiting for esptool.
-4. Back up Guition's C6 firmware, using the adapter's port:
-
-   ```
-   esptool --chip esp32c6 --port COM7 --before no-reset read-flash 0 ALL c6-factory.bin
-   ```
-
-5. Flash ours:
-
-   ```
-   esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin
-   ```
-
-6. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
-   starts. Disconnect the adapter.
-
-The factory demo expects the factory C6 firmware, so restore `c6-factory.bin`
-the same way if you put `p4-factory.bin` back.
-
 ## If something is wrong
 
 - **Black screen.** The panel came in two versions. `panel = "auto"` picks
@@ -219,7 +233,7 @@ the same way if you put `p4-factory.bin` back.
   released starts the bootloader instead. Fix the cause, or rename `code.py`
   to stop the frame, then tap **RST**.
 - **No Wi-Fi.** Check `frame.log`. If the C6 still has its factory
-  firmware, update it (step 6). If the frame connects but can't be reached,
+  firmware, flash it (step 3). If the frame connects but can't be reached,
   check that the router allows connections between Wi-Fi devices.
 
 ## Development
@@ -239,6 +253,7 @@ python -m venv .venv
 | `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
 | `firmware/patches/` | fixes to CircuitPython that the build applies |
+| `firmware/c6_updater/` | the ESP32-P4 program that updates the ESP32-C6, built by the same workflow |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |

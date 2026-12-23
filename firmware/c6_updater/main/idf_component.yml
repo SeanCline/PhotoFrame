@@ -1,0 +1,4 @@
+dependencies:
+  # The driver version CircuitPython has, since that is known to reach the C6.
+  espressif/esp_hosted: "2.12.13"
+  espressif/esp_wifi_remote: "1.6.5"

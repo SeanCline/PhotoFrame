@@ -87,10 +87,6 @@ class LocalPool:
         return socket.getaddrinfo(host, port, *a)
 
 
-class SimReset(BaseException):
-    """hw.reset() was called; on the board nothing after it runs."""
-
-
 class SimHardware:
     web_host = "127.0.0.1"
     displayio = fakes.displayio
@@ -112,9 +108,6 @@ class SimHardware:
         self.fed = 0
         self.messages = []
         self.connected = False
-        self.c6 = "esp32c6 ESP-Hosted 2.12.13"
-        self.c6_error = None
-        self.c6_image = None
 
     # time
     def monotonic(self):
@@ -156,19 +149,6 @@ class SimHardware:
         return self.rtc_dev
 
     # network
-    def c6_version(self):
-        return self.c6
-
-    def c6_update(self, path, progress):
-        if self.c6_error:
-            raise self.c6_error
-        with open(path, "rb") as f:
-            self.c6_image = f.read()
-        progress(len(self.c6_image))
-
-    def reset(self):
-        raise SimReset
-
     def wifi_connect(self, ssid, password):
         if not self.wifi:
             raise OSError("no network named %s" % ssid)
