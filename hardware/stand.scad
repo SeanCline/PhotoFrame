@@ -53,7 +53,20 @@ module standing() rotate([90 + tilt, 0, 0]) translate([0, H / 2, 0]) children();
 
 module plate() {
     linear_extrude(t) offset(r = 10) square([W - 2 * inset - 20, H - 2 * inset - 20], center = true);
-    for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) cylinder(d = boss_d, h = boss_h);
+    for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) boss();
+}
+
+// A cove into the plate and a rounded top edge. The cove spills into the
+// opening at the middle screws, where the opening's cut takes it off again.
+module boss(cove = 2, round = 1) rotate_extrude() difference() {
+    intersection() {
+        union() {
+            square([boss_d / 2 + cove, t + cove]);
+            offset(r = round) offset(delta = -round) translate([-5, 0]) square([boss_d / 2 + 5, boss_h]);
+        }
+        square(99);
+    }
+    translate([boss_d / 2 + cove, t + cove]) circle(cove);
 }
 
 module around_box(d) offset(r = 3) offset(delta = d - 3)
@@ -62,12 +75,14 @@ module around_box(d) offset(r = 3) offset(delta = d - 3)
 // Narrows the sweep with distance from the frame's back, not along its length:
 // the sweep hugs the back for a while after leaving the plate, and has to stay
 // full width there, where only its outer edges get past the box opening.
-module taper() {
+// The end is rounded into the sides, leaving a short straight edge to stand on.
+module taper(end_r = 40) {
     far = sweep * cos(tilt);  // where the sweep meets the table
     k = (W - 2 * inset - foot) / 2 / far;
     function hw(z) = foot / 2 + k * (far - z);  // half width
     rotate([90, 0, 0]) linear_extrude(H * 3, center = true)
-        polygon([[-hw(-10), -10], [hw(-10), -10], [hw(far + 20), far + 20], [-hw(far + 20), far + 20]]);
+        offset(r = end_r) offset(delta = -end_r)
+            polygon([[-hw(-99), -99], [hw(-99), -99], [hw(far), far], [-hw(far), far]]);
 }
 
 // Fillet in the side view (Y back-negative, Z up): an arc of thickness t
