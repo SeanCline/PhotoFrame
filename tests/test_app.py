@@ -262,11 +262,12 @@ def test_watchdog_started_and_fed(tmp_path):
 
 def c6_image():
     head = bytearray(112)
-    head[0], head[12] = 0xE9, 13
+    head[0], head[1], head[12] = 0xE9, 1, 13
+    head[28:32] = (80).to_bytes(4, "little")
     head[32:36] = (0xABCD5432).to_bytes(4, "little")
     head[48:55] = b"2.12.13"
     head[80:95] = b"network_adapter"
-    return bytes(head)
+    return bytes(head) + bytes(16)
 
 
 @pytest.mark.parametrize("fails", [False, True])

@@ -46,6 +46,21 @@ def image_version(head):
     return _text(head[48:80])
 
 
+def image_size(f):
+    """How long the app image in `f` should be, from its segment headers."""
+    f.seek(0)
+    head = f.read(24)
+    end = 24
+    for _ in range(head[1]):
+        f.seek(end)
+        segment = f.read(8)
+        if len(segment) < 8:
+            raise ValueError("incomplete file, copy it again")
+        end += 8 + struct.unpack_from("<I", segment, 4)[0]
+    end = (end // 16 + 1) * 16  # padded so that a checksum byte comes last
+    return end + 32 if head[23] == 1 else end  # and a SHA-256
+
+
 def _tries(path, version):
     try:
         with open(path) as f:
@@ -66,6 +81,9 @@ def update(hw, root, log, notify):
     try:
         with open(path, "rb") as f:
             new = image_version(f.read(HEAD))
+            # The C6 would refuse a partial copy too, but at the cost of a try.
+            if size < image_size(f):
+                raise ValueError("incomplete file, copy it again")
         current = hw.c6_version()
         if current is None:
             log("c6: not updated, its version can't be read")

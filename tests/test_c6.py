@@ -18,7 +18,10 @@ def image(version=b"2.12.13", chip=13, desc=0xABCD5432, project=b"network_adapte
     struct.pack_into("<I", head, 32, desc)
     head[48:48 + len(version)] = version
     head[80:80 + len(project)] = project
-    return bytes(head) + b"app" * 1000
+    head[1], head[23] = 2, 1  # segments, SHA-256 appended
+    struct.pack_into("<I", head, 28, c6.HEAD - 32)
+    data = bytes(head) + struct.pack("<II", 0, 3000) + bytes(3000)
+    return data + bytes(15 - len(data) % 16) + b"C" + b"H" * 32
 
 
 class Card:
@@ -63,6 +66,14 @@ def test_wrong_files_are_refused(tmp_path, data):
     card = Card(tmp_path, data)
     assert not card.update()
     assert card.hw.c6_image is None and "not updated" in card.log[0]
+
+
+@pytest.mark.parametrize("missing", [1, 33, 2000, 3000])
+def test_a_partial_copy_does_not_use_up_a_try(tmp_path, missing):
+    card = Card(tmp_path, image()[:-missing])
+    assert not card.update()
+    assert "incomplete" in card.log[0]
+    assert card.hw.c6_image is None and not os.path.exists(tmp_path / c6.TRIED)
 
 
 def test_unreadable_version_is_not_a_reason_to_update(tmp_path):
