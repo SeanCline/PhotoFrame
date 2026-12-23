@@ -197,7 +197,7 @@ with a comment and its default:
 | `wifi_ssid`, `wifi_password` | empty | the home network; empty runs from the card alone |
 | `web_password` | empty | password for the photo page; empty turns the page off |
 | `seconds_per_photo` | `60` | how long each photo stays up |
-| `shuffle` | `true` | random order instead of by name |
+| `order` | `"random"` | play order: `"random"`, `"name"` or `"date"` (oldest first); see below |
 | `orientation` | `"landscape"` | or `"portrait"` |
 | `portrait_mode` | `"fit"` | photos that don't match the screen: `"fit"` (whole photo) or `"fill"` (cropped) |
 | `brightness` | `0.8` | 0.0 to 1.0 |
@@ -206,6 +206,13 @@ with a comment and its default:
 | `dst` | `"us"` | `"us"` applies US daylight saving; `"none"` never changes the clock |
 | `ntp_server` | `"pool.ntp.org"` | where the clock is set from |
 | `panel` | `"auto"` | screen revision; see below |
+
+With `order = "date"`, the frame uses the date the photo was taken, which
+cameras save inside the file. If there isn't one, it uses a date in the file
+name, such as `PXL_20260307_161103.jpg`, and then the file's own date.
+Reading the dates makes startup slower; `frame.log` says by how much.
+Changes to `order` take effect at the next start. Older cards may have
+`shuffle` instead: `true` means `"random"` and `false` means `"name"`.
 
 The frame creates `photos/` on the card itself.
 

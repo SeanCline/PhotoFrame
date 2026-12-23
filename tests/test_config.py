@@ -136,3 +136,13 @@ def test_load_oversized_file(tmp_path):
     p.write_text("shuffle = false\n" + "#" * 40000 + "\n", encoding="utf-8")
     cfg, problems = config.load(str(p))
     assert cfg.shuffle is False and "larger than" in problems[0]
+
+
+@pytest.mark.parametrize("text,order", [
+    ("", "random"), ('order = "date"', "date"), ("shuffle = false", "name"),
+    ("shuffle = true", "random"), ('order = "date"\nshuffle = false', "date"),
+    ('shuffle = true\norder = "name"', "name"),
+])
+def test_order_and_older_shuffle(text, order):
+    v, problems = config.parse(text)
+    assert v["order"] == order and problems == []

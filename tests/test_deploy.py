@@ -12,7 +12,8 @@ def test_template_parses_and_covers_every_setting():
         text = f.read()
     values, problems = config.parse(text)
     assert problems == []
-    for key in config.SCHEMA:
+    # shuffle still works on older cards, but order replaces it for new ones.
+    for key in set(config.SCHEMA) - {"shuffle"}:
         assert key + " =" in text, key
         assert values[key] == config.defaults()[key], key
 

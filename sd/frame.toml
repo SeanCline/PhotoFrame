@@ -10,7 +10,7 @@ wifi_password = ""
 web_password = ""
 
 seconds_per_photo = 60
-shuffle = true
+order = "random"            # or "name", or "date" (oldest first)
 orientation = "landscape"   # or "portrait"
 portrait_mode = "fit"       # photos that don't match the screen: "fit" or "fill"
 brightness = 0.8

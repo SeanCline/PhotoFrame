@@ -95,3 +95,14 @@ def test_update_to_empty_then_refill():
     assert pl.next() is None
     pl.update(["z.jpg"])
     assert pl.next() == "z.jpg"
+
+
+def test_date_order_and_resume_after_delete():
+    dates = {"a.jpg": "3", "b.jpg": "1", "c.jpg": "2", "d.jpg": "2"}
+    pl = lib.Playlist(list(dates), shuffle=False, key=lambda n: dates.get(n, ""))
+    assert take(pl, 5) == ["b.jpg", "c.jpg", "d.jpg", "a.jpg", "b.jpg"]
+    assert take(pl, 1) == ["c.jpg"]
+    del dates["c.jpg"]  # the photo on screen is deleted
+    dates["e.jpg"] = "15"
+    pl.update(list(dates))
+    assert take(pl, 3) == ["d.jpg", "a.jpg", "b.jpg"]

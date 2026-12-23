@@ -319,6 +319,52 @@ async function shrink(file){
   return (await scaled(file,(w,h)=>Math.min(SHORT/Math.min(w,h),LONG/Math.max(w,h)),0.92))||file;
 }
 function makeThumb(src){return scaled(src,(w,h)=>THUMB/Math.min(w,h),0.8);}
+// Drawing on a canvas drops the EXIF data, and with it the date the frame
+// sorts by, so upload() puts the date back.
+const TAKEN=0x9003,DIGITIZED=0x9004,CHANGED=0x0132,EXIF_IFD=0x8769;
+async function readDates(file){
+  const out={exif:false};
+  try{
+    const v=new DataView(await file.slice(0,262144).arrayBuffer());
+    if(v.getUint16(0)!=0xffd8)return out;
+    let p=2;
+    while(!(v.getUint16(p)==0xffe1&&v.getUint32(p+4)==0x45786966)){
+      if(v.getUint8(p)!=0xff||v.getUint16(p)==0xffda)return out;
+      p+=2+v.getUint16(p+2);
+    }
+    out.exif=true;
+    const t=p+10,le=v.getUint16(t)==0x4949,dirs=[v.getUint32(t+4,le)];
+    for(const d of dirs){
+      const n=v.getUint16(t+d,le);
+      for(let i=0;i<n;i++){
+        const e=t+d+2+12*i,tag=v.getUint16(e,le),at=v.getUint32(e+8,le);
+        if(tag==EXIF_IFD&&dirs.length==1)dirs.push(at);
+        else if(tag==TAKEN||tag==DIGITIZED||tag==CHANGED){
+          let s="";for(let k=0;k<19;k++)s+=String.fromCharCode(v.getUint8(t+at+k));
+          if(/^[12]\d{3}:\d\d:\d\d \d\d:\d\d:\d\d$/.test(s))out[tag]=s;
+        }
+      }
+    }
+  }catch(e){}  // cut-off or damaged EXIF: keep what was found
+  return out;
+}
+function localDate(ms){
+  const d=new Date(ms),z=n=>String(n).padStart(2,"0");
+  return d.getFullYear()+":"+z(d.getMonth()+1)+":"+z(d.getDate())+" "+z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds());
+}
+function withDate(jpeg,dates,file){
+  const taken=dates[TAKEN]||dates[DIGITIZED];
+  // Not known to be when the photo was taken, so not labelled as that.
+  const s=taken||dates[CHANGED]||localDate(file.lastModified);
+  const text=taken?44:26,b=new Uint8Array(10+text+20),v=new DataView(b.buffer),t=10;
+  const dir=(at,tag,type,n,value)=>{v.setUint16(t+at,1);v.setUint16(t+at+2,tag);v.setUint16(t+at+4,type);v.setUint32(t+at+6,n);v.setUint32(t+at+10,value);};
+  v.setUint16(0,0xffe1);v.setUint16(2,b.length-2);v.setUint32(4,0x45786966);
+  v.setUint32(t,0x4d4d002a);v.setUint32(t+4,8);
+  if(taken){dir(8,EXIF_IFD,4,1,26);dir(26,TAKEN,2,20,text);}
+  else dir(8,CHANGED,2,20,text);
+  for(let i=0;i<19;i++)b[t+text+i]=s.charCodeAt(i);
+  return new Blob([jpeg.slice(0,2),b,jpeg.slice(2)],{type:"image/jpeg"});
+}
 function put(url,body,label){
   return new Promise(res=>{
     const x=new XMLHttpRequest();
@@ -335,7 +381,9 @@ async function upload(files){
   for(let i=0;i<files.length;i++){
     const f=files[i],name=clean(f.name),label="Uploading "+(i+1)+"/"+files.length+": "+name;
     say(label);
-    const body=$("full").checked?f:await shrink(f);
+    let body=$("full").checked?f:await shrink(f);
+    const dates=await readDates(f);
+    if(body.type=="image/jpeg"&&(body!==f||!dates.exif))body=withDate(body,dates,f);
     const r=await put("/api/photos/"+enc(name),body,label);
     if(!r.ok){let m=r.text;try{m=JSON.parse(m).error}catch(e){}errs.push(name+": "+m);continue;}
     ok++;

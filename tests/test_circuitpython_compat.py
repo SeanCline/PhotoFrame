@@ -6,7 +6,7 @@ import os
 import pytest
 
 PURE = ["config", "jpeginfo", "geometry", "schedule", "library", "store", "httpd", "web",
-        "render", "rtc_rx8025", "sntp", "log", "app", "panels"]
+        "photodate", "render", "rtc_rx8025", "sntp", "log", "app", "panels"]
 ALLOWED_IMPORTS = {"struct", "math", "random", "os", "time", "json", "binascii"}
 FRAME = os.path.join(os.path.dirname(__file__), "..", "circuitpy", "frame")
 

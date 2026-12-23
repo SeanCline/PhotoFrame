@@ -71,11 +71,13 @@ class App:
         except OSError as e:
             log("store: cannot prepare folders (%s)" % e)
         try:
-            names = self.store.names()
+            names = self._list_photos()
         except OSError as e:
             log("store: cannot list photos (%s)" % e)
             names = []
-        self.playlist = library.Playlist(names, shuffle=cfg.shuffle)
+        self.playlist = library.Playlist(
+            names, shuffle=cfg.order == "random",
+            key=self._photo_date if cfg.order == "date" else None)
         log("%d photos" % len(self.playlist))
         self._network(hw.monotonic())
         self._apply_schedule(hw.monotonic(), force=True)
@@ -201,9 +203,41 @@ class App:
             busy = True
         return busy
 
+    def _photo_date(self, name):
+        return self.store.dates.get(name, "")
+
+    def _list_photos(self):
+        """The photo names, with their dates read if they are played by date.
+        Raises OSError if the card can't be read."""
+        names = self.store.names()
+        if self.cfg.order != "date":
+            return names
+        t0 = self.hw.monotonic()
+        sources = {"photo": 0, "name": 0, "file": 0}
+        read = 0
+        for name in names:
+            if name in self.store.dates:
+                continue
+            self.hw.feed()
+            read += 1
+            try:
+                sources[self.store.read_date(name)] += 1
+            except OSError as e:
+                if not self.hw.card_ok():
+                    raise
+                # One damaged file must not cost the others their order.
+                self.store.dates[name] = ""
+                self.log("dates: cannot read %s (%s)" % (name, e))
+        if read:
+            # The last count is the photos most likely to be out of order.
+            self.log("dates: %d photos in %.1fs (%d dated by the photo, %d by name, "
+                     "%d by the file's date)" % (read, self.hw.monotonic() - t0, sources["photo"],
+                                                 sources["name"], sources["file"]))
+        return names
+
     def _update_library(self):
         try:
-            names = self.store.names()
+            names = self._list_photos()
         except OSError as e:
             self.log("store: cannot list photos (%s)" % e)
             self.last_card_check = None
@@ -242,6 +276,7 @@ class App:
             self.message = None
             self.next_switch = 0  # replace the message at once
         self.library_changed = True  # it may be a different card
+        self.store.dates.clear()
         if self.pool is not None:
             self._start_web()
 

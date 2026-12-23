@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from frame import jpeginfo, schedule, sntp
+from frame import jpeginfo, photodate, schedule, sntp
 from frame.app import App
 from jpegs import pillow_jpeg
 from tools.sim import hardware as sim
@@ -317,3 +317,72 @@ def test_photo_is_not_skipped_for_a_card_failure(tmp_path, monkeypatch):
     assert hw.remounts == 1 and app.card_lost_at is None
     run(app, hw, 3)
     assert hw.display.frames[-1][0] == "photo"
+
+
+DATE_TOML = TOML.replace("shuffle = false", 'order = "date"')
+
+
+def dated_jpeg(date):
+    exif = Image.Exif()
+    exif.get_ifd(0x8769)[0x9003] = date
+    return pillow_jpeg(800, 600, exif=exif.tobytes())
+
+
+def shown(log):
+    return [line.split()[1] for line in log.lines if line.startswith("ready ")]
+
+
+def test_date_order(tmp_path):
+    photos = {"a.jpg": dated_jpeg("2025:06:01 10:00:00"), "b.jpg": dated_jpeg("2023:06:01 10:00:00"),
+              "PXL_20240601_100000000.jpg": pillow_jpeg(800, 600)}
+    hw, app, log = boot(tmp_path, photos, DATE_TOML)
+    assert log.has("dates: 3 photos in") and log.has("(2 dated by the photo, 1 by name, 0 by the file's date)")
+    run(app, hw, 65)
+    assert shown(log)[:3] == ["b.jpg", "PXL_20240601_100000000.jpg", "a.jpg"]
+    # A deleted photo's date must not be used for a new one of the same name.
+    app.store.delete("a.jpg")
+    with open(app.store.photo_path("a.jpg"), "wb") as f:
+        f.write(dated_jpeg("2020:06:01 10:00:00"))
+    run(app, hw, 2)
+    assert app.store.dates["a.jpg"].startswith("2020") and log.has("dates: 1 photos in")
+
+
+def test_dates_are_not_read_for_other_orders(tmp_path):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg()})
+    assert app.store.dates == {} and not log.has("dates:")
+
+
+def test_unreadable_photo_does_not_stop_date_order(tmp_path, monkeypatch):
+    real = photodate.read
+
+    def read(path, name):
+        if name == "bad.jpg":
+            raise OSError(5, "Input/output error")
+        return real(path, name)
+
+    monkeypatch.setattr(photodate, "read", read)
+    photos = {"a.jpg": dated_jpeg("2025:06:01 10:00:00"), "bad.jpg": b"", "b.jpg": dated_jpeg("2023:06:01 10:00:00")}
+    hw, app, log = boot(tmp_path, photos, DATE_TOML)
+    run(app, hw, 35)
+    assert log.has("dates: cannot read bad.jpg") and shown(log)[:2] == ["b.jpg", "a.jpg"]
+
+
+def test_card_failure_while_reading_dates_recovers(tmp_path, monkeypatch):
+    photos = {"a.jpg": dated_jpeg("2025:06:01 10:00:00"), "b.jpg": dated_jpeg("2023:06:01 10:00:00")}
+    real, state = photodate.read, {}
+
+    def read(path, name):
+        if "hw" in state and state["hw"].sd_hung:
+            raise OSError(5, "Input/output error")
+        return real(path, name)
+
+    monkeypatch.setattr(photodate, "read", read)
+    hw, app, log = boot(tmp_path, photos, DATE_TOML)
+    state["hw"] = hw
+    app.store.dates.clear()
+    app.library_changed = True
+    hw.sd_hung = True
+    app.step()
+    assert app.library_changed and app.store.dates == {}
+    run(app, hw, 15)
+    assert hw.remounts == 1 and len(app.store.dates) == 2 and shown(log)[0] == "b.jpg"

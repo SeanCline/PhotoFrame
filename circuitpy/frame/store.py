@@ -12,7 +12,7 @@ Layout under root (normally /sd):
 
 import os
 
-from frame import library
+from frame import library, photodate
 
 MAX_PHOTO_BYTES = 40 * 1024 * 1024
 MAX_THUMB_BYTES = 256 * 1024
@@ -127,6 +127,7 @@ class PhotoStore:
         self.on_change = on_change
         self._statvfs = statvfs if statvfs is not None else getattr(os, "statvfs", None)
         self.uploading = False
+        self.dates = {}  # name -> sortable date, filled in by read_date()
 
     def prepare(self):
         """Create folders and clear leftovers from an interrupted upload."""
@@ -149,6 +150,12 @@ class PhotoStore:
 
     def photo_path(self, name):
         return _join(self.photo_dir, name)
+
+    def read_date(self, name):
+        """Find when a photo was taken, keep it in dates, and return the
+        source (see photodate.read). Opens the photo, so call it once each."""
+        self.dates[name], source = photodate.read(self.photo_path(name), name)
+        return source
 
     def thumb_path(self, name):
         return _join(self.thumb_dir, name)
@@ -218,6 +225,7 @@ class PhotoStore:
         if not library.is_listable(name) or name not in self.names():
             raise StoreError("no such photo", 404)
         os.remove(self.photo_path(name))
+        self.dates.pop(name, None)  # a new photo may reuse the name
         _remove_quietly(self.thumb_path(name))
         self.changed()
 

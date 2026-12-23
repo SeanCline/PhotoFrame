@@ -79,7 +79,8 @@ SCHEMA = {
     "dst": ("us", _choice("us", "none")),
     "orientation": ("landscape", _choice("landscape", "portrait")),
     "portrait_mode": ("fit", _choice("fit", "fill")),
-    "shuffle": (True, _boolean),
+    "order": ("random", _choice("random", "name", "date")),
+    "shuffle": (True, _boolean),  # older name for order = "random" or "name"
     "display_on": ("07:00", _clock),
     "display_off": ("22:00", _clock),
     "web_password": ("", _string(128)),
@@ -223,6 +224,8 @@ def parse(text):
         except ValueError as e:
             values[key] = defaults()[key]
             problems.append("line %d: %s: %s; using default" % (lineno, key, e))
+    if "shuffle" in seen and "order" not in seen:
+        values["order"] = "random" if values["shuffle"] else "name"
     return values, problems
 
 

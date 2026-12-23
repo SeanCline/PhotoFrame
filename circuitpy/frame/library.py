@@ -54,14 +54,18 @@ class Playlist:
     """Endless play order over a changing set of names.
 
     Shuffle mode plays every photo once per pass in random order, and a new
-    pass never starts with the photo that ended the last one. update() lets
-    uploads and deletes take effect without restarting the pass.
+    pass never starts with the photo that ended the last one. Otherwise the
+    order is by key(name), then by name. update() lets uploads and deletes
+    take effect without restarting the pass.
     """
 
-    def __init__(self, names, shuffle=True, rng=None):
+    def __init__(self, names, shuffle=True, rng=None, key=None):
         self.shuffle = shuffle
+        self.key = key
         self.rng = rng if rng is not None else random
         self.last = None
+        # Kept because key() may no longer know a photo once it is deleted.
+        self._last_key = None
         self._order = []
         self._i = 0
         self._names = set()
@@ -70,8 +74,11 @@ class Playlist:
     def __len__(self):
         return len(self._names)
 
+    def _sort_key(self, name):
+        return (self.key(name) if self.key is not None else "", name)
+
     def _new_pass(self):
-        order = sorted(self._names)
+        order = sorted(self._names, key=self._sort_key)
         if self.shuffle:
             _shuffle(order, self.rng)
             if len(order) > 1 and order[0] == self.last:
@@ -89,6 +96,7 @@ class Playlist:
         name = self._order[self._i]
         self._i += 1
         self.last = name
+        self._last_key = self._sort_key(name)
         return name
 
     def update(self, names):
@@ -96,12 +104,12 @@ class Playlist:
         new = set(names)
         played = [n for n in self._order[:self._i] if n in new]
         if not self.shuffle:
-            # Resume after the last photo shown, in name order.
+            # Resume after the last photo shown.
             self._names = new
-            self._order = sorted(new)
+            self._order = sorted(new, key=self._sort_key)
             i = 0
-            if self.last is not None:
-                while i < len(self._order) and self._order[i] <= self.last:
+            if self._last_key is not None:
+                while i < len(self._order) and self._sort_key(self._order[i]) <= self._last_key:
                     i += 1
             self._i = i
             return
