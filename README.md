@@ -25,6 +25,19 @@ each head, so about 6 mm long.
 
 ## Flashing
 
+The board has three USB-C ports, all on the ESP32-P4. Any of them powers it.
+To tell them apart, plug each in and watch Device Manager (or `ls /dev/tty*`):
+
+| Port | Wired to | Shows up as | Use it for |
+| --- | --- | --- | --- |
+| UART | a CH340 to the P4's UART0 | `USB-SERIAL CH340 (COMx)` | esptool, every step below |
+| USB (high speed) | the P4's USB 2.0 OTG | nothing until CircuitPython runs, then the `CIRCUITPY` drive | step 5 onward |
+| USB1 (full speed) | the P4's own USB serial/JTAG | `USB JTAG/serial debug unit` (also a COM port) | not needed |
+
+The ESP32 chips have no DFU mode. esptool talks to their ROM bootloader
+instead, and normally puts them into it on its own. If it can't, hold
+**BOOT**, tap **RST**, release **BOOT**, and try again.
+
 ### 1. Get the firmware
 
 Stock CircuitPython has no build for this board, and its ESP32-P4 builds
@@ -50,16 +63,25 @@ esptool --port COM5 chip-id
 Look for `Chip type: ESP32-P4 (revision v1.3)` or similar in the output.
 Use `/dev/ttyUSB0` or the equivalent instead of `COM5` on Linux and macOS.
 
-### 2. Erase the ESP32-P4
+### 2. Back up and erase the ESP32-P4
 
-This deletes Guition's factory demo:
+Save Guition's factory demo first, so it can go back on later. This reads
+the whole flash, which takes a few minutes:
+
+```
+esptool --port COM5 --baud 921600 read-flash 0 ALL p4-factory.bin
+```
+
+If it fails partway, run it again without `--baud 921600`. It's slower, but
+some v3.x chips have trouble switching speed.
+
+Then erase it:
 
 ```
 esptool --port COM5 erase-flash
 ```
 
-If esptool can't connect, hold **BOOT**, tap **RST**, release **BOOT**, and
-try again.
+To put the demo back later: `esptool --port COM5 write-flash 0x0 p4-factory.bin`.
 
 ### 3. Flash the ESP32-C6
 
@@ -80,19 +102,28 @@ Pin 1 has the square pad:
 | 5 | IO9 (boot) | GND while flashing |
 | 6 | EN (reset) | touch to GND briefly to reset |
 
-1. Power the board from either USB port. Leave the ESP32-P4 erased, as
+1. Power the board from any of its USB ports. Leave the ESP32-P4 erased, as
    step 2 left it. The P4 also drives the C6's reset line, and CircuitPython
    would interfere.
 2. Connect GND, TX and RX as above. Connect pin 5 to GND.
 3. Touch pin 6 to GND and release it. The C6 is now waiting for esptool.
-4. Flash it, using the adapter's port:
+4. Back up Guition's C6 firmware, using the adapter's port:
+
+   ```
+   esptool --chip esp32c6 --port COM7 --before no-reset read-flash 0 ALL c6-factory.bin
+   ```
+
+5. Flash ours:
 
    ```
    esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin
    ```
 
-5. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
+6. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
    starts. Disconnect the adapter.
+
+The factory demo expects the factory C6 firmware, so restore `c6-factory.bin`
+the same way if you put `p4-factory.bin` back.
 
 This only has to be done once. You can skip it, but if Wi-Fi then fails,
 `frame.log` will show it and you'll need to come back to this step.
@@ -109,8 +140,8 @@ Tap **RST** when it finishes.
 
 ### 5. Copy the frame onto it
 
-Connect the board's other USB-C port, the native USB port. A drive called
-`CIRCUITPY` appears. From this repository, run:
+Connect the board's high-speed USB port. A drive called `CIRCUITPY`
+appears. From this repository, run:
 
 ```
 python tools/deploy.py E:
@@ -168,7 +199,7 @@ own web workflow server as well.
   set `panel = "v2"` when the code on the back of the case is 2628 or
   higher, and `"v1"` when it is lower.
 - **Errors and skipped photos** are written to `frame.log` on the SD card.
-  You can also watch the serial console on the native USB port.
+  You can also watch the serial console on the high-speed USB port.
 - **No Wi-Fi.** Check `frame.log`. If the C6 still has its factory
   firmware, flash it (step 3). If the frame connects but can't be reached,
   check that the router allows connections between Wi-Fi devices.
