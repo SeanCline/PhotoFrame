@@ -23,6 +23,7 @@ from frame import panels, schedule
 
 BACKLIGHT_HZ = 1000  # what espframe drives the MP3202 EN pin at
 BOOT_BRIGHTNESS = 0.5
+HEALTHY_S = 120  # up this long without a crash: clear safemode.py's crash count
 
 
 class Display:
@@ -126,6 +127,7 @@ class Hardware:
         self._radio = None
         self._display = None  # put up by boot_message, handed over by make_display
         self._boot_text = None
+        self._healthy = False
         # Speaker amplifier off: audio is unused and a floating enable hisses.
         self._amp = digitalio.DigitalInOut(board.SPEAKER_ENABLE)
         self._amp.switch_to_output(False)
@@ -157,6 +159,11 @@ class Hardware:
 
     def feed(self):
         microcontroller.watchdog.feed()
+        if not self._healthy and time.monotonic() > HEALTHY_S:
+            self._healthy = True
+            nvm = getattr(microcontroller, "nvm", None)
+            if nvm is not None and nvm[0] != 0:
+                nvm[0] = 0
 
     # storage
     def mount_sd(self):

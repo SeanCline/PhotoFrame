@@ -200,6 +200,12 @@ own web workflow server as well.
   higher, and `"v1"` when it is lower.
 - **Errors and skipped photos** are written to `frame.log` on the SD card.
   You can also watch the serial console on the high-speed USB port.
+- **Screen dark and no `CIRCUITPY` drive.** After three crashes in a row
+  the frame stops restarting and stays in CircuitPython's safe mode, where
+  the drive appears again. If it's stuck restarting before that, tap **RST**,
+  then press **BOOT** for a second straight after. Holding BOOT while RST is
+  released starts the bootloader instead. Fix the cause, or rename `code.py`
+  to stop the frame, then tap **RST**.
 - **No Wi-Fi.** Check `frame.log`. If the C6 still has its factory
   firmware, flash it (step 3). If the frame connects but can't be reached,
   check that the router allows connections between Wi-Fi devices.
