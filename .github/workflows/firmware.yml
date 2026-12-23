@@ -137,7 +137,11 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;../boards/${{ matrix.board }}/sdkconfig" set-target esp32p4
-          idf.py build
+          # As annotations, errors can be read without signing in to GitHub.
+          idf.py build 2>&1 | tee build.log || {
+            grep -E "error:|Error|undefined reference|No such file" build.log | head -n 8 | sed "s/^/::error::/"
+            exit 1
+          }
           grep -E "ESP32P4_REV_MIN_FULL|SELECTS_REV|SLAVE_IDF_TARGET_|ESP_HOSTED_SDIO_(PIN|GPIO|SLOT|BUS|RESET|CLOCK)" sdkconfig
           cd build
           esptool.py --chip esp32p4 merge_bin -o "$GITHUB_WORKSPACE/c6-updater.bin" @flash_args
