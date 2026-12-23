@@ -82,7 +82,7 @@ class App:
                 if not shown:
                     self.log("sd: not mounted (%s); retrying" % e)
                     shown = True
-                self.hw.boot_message("Insert SD card.")
+                self.hw.boot_message("Insert the photo card")
                 self.hw.sleep(SD_RETRY_S)
 
     def _init_clock(self):
