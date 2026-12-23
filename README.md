@@ -148,9 +148,9 @@ python tools/deploy.py E:
 ```
 
 `E:` stands for the `CIRCUITPY` drive (on Linux and macOS, use its mount
-point). The script only copies files: `frame/` to `CIRCUITPY/frame/`, and
-the three files in `circuitpy/` to the root of the drive. Copying them by
-hand works just as well. No CircuitPython libraries are needed.
+point). The script only copies files: `circuitpy/` in this repository is
+laid out exactly as the drive should be, so dragging its contents onto
+`CIRCUITPY` works just as well. No CircuitPython libraries are needed.
 
 ### 6. Set up the SD card
 
@@ -218,13 +218,12 @@ python -m venv .venv
 
 | Path | Contents |
 | --- | --- |
-| `frame/` | the application, copied to `CIRCUITPY/frame/` |
-| `circuitpy/` | `code.py`, `boot.py` and `safemode.py` for the root of `CIRCUITPY` |
+| `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py` and the application in `frame/` |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |
-| `tools/initseq.py` | converts panel init code into `frame/panels.py` |
+| `tools/initseq.py` | converts panel init code into `circuitpy/frame/panels.py` |
 | `tests/` | pytest suite |
 
 ## License

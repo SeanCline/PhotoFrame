@@ -26,6 +26,12 @@ def test_deploy_replaces_frame_folder(tmp_path):
     assert sorted(f for f in os.listdir(tmp_path) if f.endswith(".py")) == ["boot.py", "code.py", "safemode.py"]
 
 
+def test_deploy_writes_code_py_last_and_leaves_other_files(tmp_path):
+    (tmp_path / "settings.toml").write_text("keep")
+    assert deploy.deploy(str(tmp_path))[-1] == "code.py"
+    assert (tmp_path / "settings.toml").read_text() == "keep"
+
+
 def _rule(std):
     return lambda t: schedule.us_dst_active(t, std)
 

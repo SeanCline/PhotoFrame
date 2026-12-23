@@ -3,7 +3,7 @@
   python tools/deploy.py E:            # CIRCUITPY drive
   python tools/deploy.py E: --sd F:    # also the SD card
 
-Copies frame/ to E:/frame/ and the files in circuitpy/ to E:/. With --sd,
+Copies everything in circuitpy/ to E:/, as it is laid out there. With --sd,
 copies sd/frame.toml to F:/ unless one is already there, with the clock
 settings taken from this computer. The frame makes photos/ itself.
 """
@@ -16,20 +16,27 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+SOURCE = os.path.join(ROOT, "circuitpy")
+# Appended, not prepended: circuitpy/code.py would shadow the standard library's code module.
+sys.path.append(SOURCE)
 from frame import schedule  # noqa: E402
 
 
 def deploy(target):
-    frame = os.path.join(target, "frame")
-    # Replaced whole, so a module deleted here can't linger on the board.
-    if os.path.isdir(frame):
-        shutil.rmtree(frame)
-    shutil.copytree(os.path.join(ROOT, "frame"), frame,
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    # code.py last: writing it restarts the board into the new code.
-    for name in ("boot.py", "safemode.py", "code.py"):
-        shutil.copyfile(os.path.join(ROOT, "circuitpy", name), os.path.join(target, name))
+    """Mirror circuitpy/ onto the drive, leaving anything else on it alone."""
+    names = sorted(n for n in os.listdir(SOURCE) if n != "__pycache__")
+    # code.py last: with auto-reload on, writing it restarts the board.
+    names.sort(key=lambda n: n == "code.py")
+    for name in names:
+        src, dst = os.path.join(SOURCE, name), os.path.join(target, name)
+        if os.path.isdir(src):
+            # Replaced whole, so a module deleted here can't linger on the board.
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copyfile(src, dst)
+    return names
 
 
 def host_clock(std_offset, isdst, year):
@@ -87,8 +94,8 @@ def main():
     for path in [args.circuitpy] + ([args.sd] if args.sd else []):
         if not os.path.isdir(drive(path)):
             sys.exit("not found: %s" % path)
-    deploy(drive(args.circuitpy))
-    print("copied frame/ and code.py, boot.py, safemode.py to %s" % args.circuitpy)
+    names = deploy(drive(args.circuitpy))
+    print("copied %s to %s" % (", ".join(names), args.circuitpy))
     if args.sd:
         print(deploy_sd(drive(args.sd)))
 

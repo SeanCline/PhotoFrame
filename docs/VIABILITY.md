@@ -8,12 +8,12 @@ desktop simulator. Nothing has run on the board yet.
 
 | Question | Finding | How it was checked |
 | --- | --- | --- |
-| Can CircuitPython drive the panel? | Yes. `mipidsi` exists for the P4, powers the DSI PHY from LDO3 and takes an init sequence, timings and pixel clock. It does not pulse panel reset, so `frame/hardware.py` does that on GPIO27. | CircuitPython source |
-| Panel init and timings | Two panel revisions are known (v1 60 MHz / 1 Gbps; v2 "new panel", rear-case code 2628+, 70 MHz / 840 Mbps). Both are converted into `frame/panels.py`, with the JD9365 page switching handled. | ESPHome's Guition model, espframe (as a reference only), `tools/initseq.py` |
+| Can CircuitPython drive the panel? | Yes. `mipidsi` exists for the P4, powers the DSI PHY from LDO3 and takes an init sequence, timings and pixel clock. It does not pulse panel reset, so `circuitpy/frame/hardware.py` does that on GPIO27. | CircuitPython source |
+| Panel init and timings | Two panel revisions are known (v1 60 MHz / 1 Gbps; v2 "new panel", rear-case code 2628+, 70 MHz / 840 Mbps). Both are converted into `circuitpy/frame/panels.py`, with the JD9365 page switching handled. | ESPHome's Guition model, espframe (as a reference only), `tools/initseq.py` |
 | Will it decode Pixel 10 photos? | Yes. CircuitPython's `jpegio` uses TJpgDec with a 3500-byte workspace. Nine real Pixel 10 / 10 Pro / 10 Pro XL photos (including Ultra HDR with a gain map, portrait and a 16512x2656 panorama) pass the same C decoder built for the desktop. | `tests/test_tjpgd_oracle.py`, `tools/tjpgd_host` |
 | Rotation, fit/fill, panoramas | Handled by scaled decode into an 8 MB scratch bitmap, then `bitmaptools.rotozoom`. A port of rotozoom's C code shows every EXIF orientation upright and centred. | `tests/test_app.py`, `tools/simulate.py render` |
 | Picture quality | Good at panel resolution (try `tools/simulate.py render`). Nearest-neighbour scaling aliases fine detail a little. Decoding a size smaller and upscaling was measured and is no better. | PSNR against a Lanczos reference: 21-38 dB |
-| Uploads of 3-10 MB photos | The Adafruit HTTP server cannot take them (it builds the body by copying, and authenticates only after the body arrives). A small server in `frame/httpd.py` streams to the card, checks the password before reading the body and writes atomically. | `tests/test_web.py` over real sockets |
+| Uploads of 3-10 MB photos | The Adafruit HTTP server cannot take them (it builds the body by copying, and authenticates only after the body arrives). A small server in `circuitpy/frame/httpd.py` streams to the card, checks the password before reading the body and writes atomically. | `tests/test_web.py` over real sockets |
 | Pins and parts | Matched against the schematic: SD on 39-44 (powered from LDO4, which the board file now enables), backlight EN GPIO23, RX8025T RTC on I2C 7/8 (0x32), native USB for CIRCUITPY, BOOT on 35. | Unofficial Guition repository (schematics) |
 | Firmware features and memory | Every module used (`mipidsi`, `jpegio`, `sdioio`, `framebufferio`, `pwmio`, `watchdog`) is enabled for the P4. The frame needs about 14 MB of the 32 MB PSRAM, and CircuitPython's heap and the DSI framebuffer share it. All code compiles with mpy-cross. | CircuitPython `mpconfigport.mk` and `port.c` |
 | Unattended operation | Watchdog, card-missing wait, bad-photo skipping, config errors that fall back to defaults, offline running, a night schedule with US daylight saving, and restart out of safe mode after a crash. | Simulator tests |
@@ -65,7 +65,7 @@ itself (card, decode, rotation, schedule) needs no Wi-Fi at all.
 
 1. Flash stock CircuitPython for the Function-EV P4 and note the chip
    revision.
-2. Copy `frame/` and `circuitpy/` across. With `panel` set and no Wi-Fi,
+2. Copy `circuitpy/frame/` and `circuitpy/` across. With `panel` set and no Wi-Fi,
    check the picture, orientation and dimming.
 3. Flash the custom build. Check `wifi.radio` connects; if it doesn't,
    update the C6.

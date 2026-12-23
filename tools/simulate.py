@@ -23,6 +23,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+# Appended, not prepended: circuitpy/code.py would shadow the standard library's code module.
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "circuitpy"))
 
 from frame import geometry  # noqa: E402
 from frame.render import Renderer, RenderError  # noqa: E402
