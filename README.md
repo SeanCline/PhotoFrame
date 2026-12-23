@@ -231,6 +231,7 @@ python -m venv .venv
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |
 | `tools/display_test.py` | starts the display step by step on the board, to find what crashes |
+| `tools/wifi_test.py` | checks the Wi-Fi chip and connection on the board |
 | `tools/initseq.py` | converts panel init code into `circuitpy/frame/panels.py` |
 | `tests/` | pytest suite |
 
