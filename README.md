@@ -226,6 +226,7 @@ python -m venv .venv
 | --- | --- |
 | `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
+| `firmware/patches/` | fixes to CircuitPython that the build applies |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |

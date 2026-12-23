@@ -38,6 +38,8 @@ jobs:
           path: photoframe
       - name: Add board definitions
         run: cp -r photoframe/firmware/boards/* ports/espressif/boards/
+      - name: Patch CircuitPython
+        run: git apply -v photoframe/firmware/patches/*.patch
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
