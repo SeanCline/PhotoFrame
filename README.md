@@ -20,8 +20,9 @@ each head, so about 6 mm long.
 - A Guition JC8012P4A1 board.
 - A microSD card, FAT32-formatted.
 - Python 3 on a computer, with `pip install esptool`.
-- Only if the Wi-Fi chip can't be updated over USB: a 3.3 V USB-serial
-  adapter (CP2102, CH340, FT232 or similar) and four or five jumper wires.
+- Only if the Wi-Fi chip can't be updated from the SD card: a 3.3 V
+  USB-serial adapter (CP2102, CH340, FT232 or similar) and four or five
+  jumper wires.
 
 ## Flashing
 
@@ -151,24 +152,22 @@ own web workflow server as well.
 
 The ESP32-P4 has no radio. Wi-Fi goes through the ESP32-C6, which runs
 Espressif's ESP-Hosted firmware. Boards have shipped with ESP-Hosted 2.3.2,
-which CircuitPython's 2.12.13 driver can talk to but not connect with, so
-update it over the board's own wiring:
+which CircuitPython's 2.12.13 driver can talk to but not connect with.
 
-1. Copy `esp32c6-hosted-ota.bin` from the `esp32c6-hosted` artifact to the
-   `CIRCUITPY` drive.
-2. Open the high-speed port in [Thonny](https://thonny.org) and press
-   **Stop**.
-3. Open `tools/update_c6.py` in Thonny and run it. Keep the power on until
-   it says it's done.
-4. Unplug the board, plug it back in and delete the `.bin` file from the
-   drive.
+Copy `esp32c6-hosted-ota.bin` from the `esp32c6-hosted` artifact to the top
+folder of the SD card. When the frame starts and finds it newer than what
+the C6 runs, it installs it, showing the progress on the screen, and
+restarts. Keep the power on meanwhile. The file can stay on the card.
 
-`tools/wifi_test.py`, run the same way, shows the C6's version and tries to
-connect. This only has to be done once. It replaces Guition's firmware
-on the C6; to be able to put that back, make a copy first as described
-next.
+This replaces Guition's firmware on the C6. To be able to put that back,
+make a copy first as described next. `tools/wifi_test.py`, run on the board
+from [Thonny](https://thonny.org), shows the C6's version and tries to
+connect.
 
 #### If the update doesn't work
+
+`frame.log` on the card says why. The frame gives up on a version after three
+tries; delete `esp32c6-hosted-ota.tried` from the card to try again.
 
 The C6 is programmed through **CN5**, a 2×3 header (or pads) beside it.
 Pin 1 has the square pad:
@@ -245,7 +244,6 @@ python -m venv .venv
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |
 | `tools/display_test.py` | starts the display step by step on the board, to find what crashes |
 | `tools/wifi_test.py` | checks the Wi-Fi chip and connection on the board |
-| `tools/update_c6.py` | updates the Wi-Fi chip's firmware from the board |
 | `tools/initseq.py` | converts panel init code into `circuitpy/frame/panels.py` |
 | `tests/` | pytest suite |
 

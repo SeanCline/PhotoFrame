@@ -180,6 +180,35 @@ class Hardware:
         from frame.rtc_rx8025 import RX8025T
         return RX8025T(busio.I2C(board.I2C_SCL, board.I2C_SDA, frequency=400000))
 
+    # Wi-Fi co-processor
+    def c6_version(self):
+        import wifi
+        return wifi.radio.version
+
+    def c6_update(self, path, progress):
+        import espidf
+        if not hasattr(espidf, "hosted_ota_begin"):
+            raise RuntimeError("needs this repository's latest CircuitPython build")
+        import wifi  # noqa: F401  (starts the link to the C6)
+        self.feed()
+        espidf.hosted_ota_begin()  # erases, up to 15 s
+        sent = 0
+        with open(path, "rb") as f:
+            while True:
+                data = f.read(1400)  # it takes up to 1500 at a time
+                if not data:
+                    break
+                self.feed()
+                espidf.hosted_ota_write(data)
+                sent += len(data)
+                progress(sent)
+        self.feed()
+        espidf.hosted_ota_end()
+        time.sleep(6)  # it restarts itself about 5 s after the end
+
+    def reset(self):
+        microcontroller.reset()
+
     # network
     def wifi_connect(self, ssid, password):
         import socketpool
