@@ -224,7 +224,7 @@ python -m venv .venv
 
 | Path | Contents |
 | --- | --- |
-| `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py` and the application in `frame/` |
+| `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |

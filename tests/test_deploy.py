@@ -26,6 +26,13 @@ def test_deploy_replaces_frame_folder(tmp_path):
     assert sorted(f for f in os.listdir(tmp_path) if f.endswith(".py")) == ["boot.py", "code.py", "safemode.py"]
 
 
+def test_deploy_creates_sd_mount_point_and_keeps_its_files(tmp_path):
+    deploy.deploy(str(tmp_path))
+    (tmp_path / "sd" / "mine.txt").write_text("keep")
+    deploy.deploy(str(tmp_path))
+    assert (tmp_path / "sd" / "mine.txt").read_text() == "keep"
+
+
 def test_deploy_writes_code_py_last_and_leaves_other_files(tmp_path):
     (tmp_path / "settings.toml").write_text("keep")
     assert deploy.deploy(str(tmp_path))[-1] == "code.py"

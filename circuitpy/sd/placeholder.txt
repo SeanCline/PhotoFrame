@@ -1,0 +1,3 @@
+The SD card is mounted on this folder. CircuitPython won't mount a card
+unless the folder exists, and the frame can't create it while the drive is
+connected over USB, so keep it. Photos and frame.toml go on the card, not here.

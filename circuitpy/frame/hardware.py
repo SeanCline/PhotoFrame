@@ -160,7 +160,11 @@ class Hardware:
         sd = sdioio.SDCard(clock=board.SD_CLK, command=board.SD_CMD,
                            data=[board.SD_D0, board.SD_D1, board.SD_D2, board.SD_D3],
                            frequency=40000000)
-        storage.mount(storage.VfsFat(sd), "/sd")
+        try:
+            storage.mount(storage.VfsFat(sd), "/sd")
+        except Exception:
+            sd.deinit()  # or the next try finds the pins in use
+            raise
         return "/sd"
 
     def boot_message(self, text):

@@ -30,10 +30,11 @@ def deploy(target):
     for name in names:
         src, dst = os.path.join(SOURCE, name), os.path.join(target, name)
         if os.path.isdir(src):
-            # Replaced whole, so a module deleted here can't linger on the board.
-            if os.path.isdir(dst):
+            # The code is replaced whole, so a module deleted here can't linger
+            # on the board. Other folders may hold the user's own files.
+            if name == "frame" and os.path.isdir(dst):
                 shutil.rmtree(dst)
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
         else:
             shutil.copyfile(src, dst)
     return names
