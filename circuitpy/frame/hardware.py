@@ -188,11 +188,53 @@ class Hardware:
         self._sd = self._vfs = None
         if sd is not None:
             try:
-                storage.umount(vfs)
+                if vfs is not None:
+                    storage.umount(vfs)
             except OSError:
                 pass
             sd.deinit()
         return self.mount_sd()
+
+    # The card also shows up as a USB drive, and only one side at a time may
+    # write to it: CircuitPython and a computer would each overwrite the
+    # other's changes to the file system.
+    def usb_connected(self):
+        import supervisor
+        return supervisor.runtime.usb_connected
+
+    def _set_card_readonly(self, readonly):
+        import storage
+        try:
+            storage.remount("/sd", readonly=readonly)
+        except RuntimeError:  # the computer, or a file open for writing, has it locked
+            return False
+        return True
+
+    def lend_card(self):
+        """Let the computer write to the card, and the frame only read it.
+        False if the frame is writing a file."""
+        return self._set_card_readonly(True)
+
+    def computer_has_card(self):
+        """Whether the computer has picked up a lent card. Until it has, each
+        call makes it look again."""
+        return not self._set_card_readonly(True)
+
+    def take_card_back(self):
+        """Make the card writable to the frame again. False while the computer
+        has the drive; ejecting it there lets go. Raises OSError if the
+        computer left something that can't be mounted."""
+        import storage
+        if not self._set_card_readonly(False):
+            return False
+        # Mount afresh: what CircuitPython remembers of the file system is
+        # from before the computer's changes.
+        vfs, self._vfs = self._vfs, None
+        storage.umount(vfs)
+        vfs = storage.VfsFat(self._sd)
+        storage.mount(vfs, "/sd")
+        self._vfs = vfs
+        return True
 
     def boot_message(self, text):
         # Before the config is read the panel revision is unknown, so early

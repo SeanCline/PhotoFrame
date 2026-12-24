@@ -1,0 +1,93 @@
+diff --git a/ports/espressif/common-hal/sdioio/SDCard.c b/ports/espressif/common-hal/sdioio/SDCard.c
+index 9251841..1b94584 100644
+--- a/ports/espressif/common-hal/sdioio/SDCard.c
++++ b/ports/espressif/common-hal/sdioio/SDCard.c
+@@ -12,6 +12,8 @@
+ #include "soc/sdmmc_pins.h"
+ #endif
+ #include "ports/espressif/esp-idf/components/sdmmc/include/sdmmc_cmd.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
+ 
+ #include "extmod/vfs.h"
+ #include "shared-bindings/microcontroller/Pin.h"
+@@ -25,6 +27,11 @@ static const char *TAG = "SDCard.c";
+ 
+ static bool slot_in_use[2];
+ 
++// The USB task uses the card for the host while the VM uses it for code.py. A
++// transfer is several commands, and the card fails if another one's are mixed in.
++static StaticSemaphore_t transfer_mutex_buffer;
++static SemaphoreHandle_t transfer_mutex;
++
+ static void common_hal_sdioio_sdcard_check_for_deinit(sdioio_sdcard_obj_t *self) {
+     if (common_hal_sdioio_sdcard_deinited(self)) {
+         raise_deinited_error();
+@@ -83,6 +90,10 @@ void common_hal_sdioio_sdcard_construct(sdioio_sdcard_obj_t *self,
+     // A zeroed command pin is GPIO0, not NO_PIN.
+     mark_deinit(self);
+ 
++    if (transfer_mutex == NULL) {
++        transfer_mutex = xSemaphoreCreateMutexStatic(&transfer_mutex_buffer);
++    }
++
+     if (num_data != 4 && num_data != 1) {
+         mp_raise_ValueError_varg(MP_ERROR_TEXT("Number of data_pins must be %d or %d, not %d"), 1, 4, num_data);
+     }
+@@ -193,7 +204,11 @@ mp_negative_errno_t sdioio_sdcard_writeblocks(mp_obj_t self_in, uint8_t *buf,
+     uint32_t start_block, uint32_t num_blocks) {
+     sdioio_sdcard_obj_t *self = MP_OBJ_TO_PTR(self_in);
+     ESP_LOGI(TAG, "in sdioio_sdcard_writeblocks");
+-    esp_err_t err = sdmmc_write_sectors(&self->card, buf, start_block, num_blocks);
++    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
++    // The VM may have deinited the card while the USB task waited here.
++    esp_err_t err = common_hal_sdioio_sdcard_deinited(self) ? ESP_ERR_INVALID_STATE :
++        sdmmc_write_sectors(&self->card, buf, start_block, num_blocks);
++    xSemaphoreGive(transfer_mutex);
+     if (err != ESP_OK) {
+         ESP_LOGW(TAG, "Failed to write blocks with err 0x%X", err);
+         return -MP_EIO;
+@@ -214,7 +229,10 @@ mp_negative_errno_t sdioio_sdcard_readblocks(mp_obj_t self_in, uint8_t *buf,
+     uint32_t start_block, uint32_t num_blocks) {
+     sdioio_sdcard_obj_t *self = MP_OBJ_TO_PTR(self_in);
+     ESP_LOGI(TAG, "in sdioio_sdcard_readblocks");
+-    esp_err_t err = sdmmc_read_sectors(&self->card, buf, start_block, num_blocks);
++    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
++    esp_err_t err = common_hal_sdioio_sdcard_deinited(self) ? ESP_ERR_INVALID_STATE :
++        sdmmc_read_sectors(&self->card, buf, start_block, num_blocks);
++    xSemaphoreGive(transfer_mutex);
+     if (err != ESP_OK) {
+         ESP_LOGW(TAG, "Failed to read blocks with err 0x%X", err);
+         return -MP_EIO;
+@@ -269,12 +287,14 @@ void common_hal_sdioio_sdcard_deinit(sdioio_sdcard_obj_t *self) {
+         return;
+     }
+ 
++    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+     sdmmc_host_deinit_slot(self->slot);
+     slot_in_use[get_slot_index(self)] = false;
+ 
+ 
+     reset_pin_number(self->command);
+     mark_deinit(self);
++    xSemaphoreGive(transfer_mutex);
+     reset_pin_number(self->clock);
+     self->clock = COMMON_HAL_MCU_NO_PIN;
+     for (size_t i = 0; i < self->num_data; i++) {
+diff --git a/supervisor/shared/usb/usb_msc_flash.c b/supervisor/shared/usb/usb_msc_flash.c
+index 5d97d3e..a2ebfec 100644
+--- a/supervisor/shared/usb/usb_msc_flash.c
++++ b/supervisor/shared/usb/usb_msc_flash.c
+@@ -349,8 +349,10 @@ bool tud_msc_is_writable_cb(uint8_t lun) {
+     if (!filesystem_is_writable_by_usb(vfs)) {
+         return false;
+     }
+-    // Lock the blockdev once we say we're writable.
+-    if (!locked[lun] && !blockdev_lock((supervisor_vfs_t *)vfs)) {
++    // Lock the blockdev once we say we're writable. locked[] can be left over from an
++    // earlier mount at the same path, so check that this one really is locked.
++    bool have_lock = locked[lun] && (vfs->blockdev.flags & MP_BLOCKDEV_FLAG_LOCKED) != 0;
++    if (!have_lock && !blockdev_lock((supervisor_vfs_t *)vfs)) {
+         return false;
+     }
+     locked[lun] = true;

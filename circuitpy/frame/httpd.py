@@ -27,7 +27,7 @@ REASONS = {200: "OK", 201: "Created", 204: "No Content", 303: "See Other",
            405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict",
            411: "Length Required", 413: "Payload Too Large", 415: "Unsupported Media Type",
            431: "Request Header Fields Too Large", 500: "Internal Server Error",
-           507: "Insufficient Storage"}
+           503: "Service Unavailable", 507: "Insufficient Storage"}
 
 
 def _would_block(e):

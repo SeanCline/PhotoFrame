@@ -12,7 +12,7 @@ on:
     inputs:
       circuitpython_ref:
         description: CircuitPython commit or tag
-        default: fa2b6ebbdc010d86bd48dba18eb4f111bf60ddb5
+        default: 11.0.1
   push:
     paths:
       - firmware/**
@@ -24,9 +24,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [guition_jc8012p4a1, guition_jc8012p4a1_rev3]
+        # guition_jc8012p4a1, for v1.x chips, still has its files but isn't
+        # built or tested.
+        board: [guition_jc8012p4a1_rev3]
     env:
-      CP_REF: ${{ inputs.circuitpython_ref || 'fa2b6ebbdc010d86bd48dba18eb4f111bf60ddb5' }}
+      CP_REF: ${{ inputs.circuitpython_ref || '11.0.1' }}
     steps:
       - name: Clone CircuitPython
         run: |
@@ -87,7 +89,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.5.1
     env:
-      # ports/espressif/esp-hosted at the CircuitPython commit above (2.12.13)
+      # ports/espressif/esp-hosted in the CircuitPython version above (2.12.13)
       HOSTED_REF: dd0176e5fc959d79b306f6677a2f878123c58e9a
     steps:
       - name: Clone ESP-Hosted
@@ -128,8 +130,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - board: guition_jc8012p4a1
-            artifact: c6_updater
           - board: guition_jc8012p4a1_rev3
             artifact: c6_updater_rev3
     steps:

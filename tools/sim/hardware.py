@@ -110,6 +110,10 @@ class SimHardware:
         self.sd_hung = False
         self.remount_fixes = True
         self.remounts = 0
+        self.usb = False  # a computer is connected
+        self.usb_locked = False  # it has the card's drive
+        self.usb_writable = False
+        self.usb_mount_error = None
 
     # time
     def monotonic(self):
@@ -145,11 +149,30 @@ class SimHardware:
 
     def remount_sd(self):
         self.remounts += 1
+        self.usb_writable = False
         if self.remount_fixes:
             self.sd_hung = False
         if self.sd_hung:
             raise OSError("card does not answer")
         return self.mount_sd()
+
+    def usb_connected(self):
+        return self.usb
+
+    def lend_card(self):
+        self.usb_writable = True
+        return True
+
+    def computer_has_card(self):
+        return self.usb_locked
+
+    def take_card_back(self):
+        if self.usb_locked:
+            return False
+        self.usb_writable = False
+        if self.usb_mount_error is not None:
+            raise self.usb_mount_error
+        return True
 
     def boot_message(self, text):
         self.messages.append(text)

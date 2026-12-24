@@ -12,6 +12,7 @@ from PIL import Image
 
 from frame import jpeginfo, photodate, schedule, sntp
 from frame.app import App
+from frame.store import StoreError
 from jpegs import pillow_jpeg
 from tools.sim import hardware as sim
 from tools.tjpgd_host import tjpgd
@@ -386,3 +387,70 @@ def test_card_failure_while_reading_dates_recovers(tmp_path, monkeypatch):
     assert app.library_changed and app.store.dates == {}
     run(app, hw, 15)
     assert hw.remounts == 1 and len(app.store.dates) == 2 and shown(log)[0] == "b.jpg"
+
+
+def test_card_is_lent_to_a_computer_and_taken_back(tmp_path):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
+    run(app, hw, 5)
+    assert app.lent is None and not hw.usb_writable
+    hw.usb = True
+    run(app, hw, 20)
+    # Not picked up yet: this must not be mistaken for an eject.
+    assert app.lent == "offered" and hw.usb_writable and log.path is None
+    hw.usb_locked = True
+    run(app, hw, 60)
+    assert app.lent == "taken" and hw.usb_writable
+    for write in (lambda: app.store.delete("a.jpg"), lambda: app.store.begin_upload("b.jpg", 9),
+                  lambda: app.store.begin_thumb("a.jpg", 9)):
+        with pytest.raises(StoreError) as e:
+            write()
+        assert e.value.status == 503
+    shown_before = len(shown(log))
+    with open(os.path.join(hw.sd_root, "photos", "new.jpg"), "wb") as f:
+        f.write(pillow_jpeg(600, 800))
+    run(app, hw, 60)
+    assert len(shown(log)) > shown_before and "new.jpg" not in shown(log)
+    hw.usb_locked = False  # ejected, cable still in
+    run(app, hw, 70)
+    assert app.lent is None and not hw.usb_writable and not app.store.lent
+    assert log.path == hw.sd_root + "/frame.log" and "new.jpg" in shown(log)
+    hw.usb = False
+    run(app, hw, 6)
+    hw.usb = True
+    run(app, hw, 6)
+    assert app.lent == "offered"
+
+
+def test_unplugged_before_the_computer_picked_up_the_card(tmp_path):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
+    hw.usb = True
+    run(app, hw, 6)
+    hw.usb = False
+    run(app, hw, 6)
+    assert app.lent is None and not hw.usb_writable and not app.store.lent
+
+
+def test_card_the_computer_left_unmountable(tmp_path):
+    hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg(800, 600)})
+    hw.usb = hw.usb_locked = True
+    run(app, hw, 12)
+    hw.usb_locked, hw.usb_mount_error = False, OSError(19, "No such device")
+    hw.sd_hung, hw.remount_fixes = True, False
+    run(app, hw, 30)
+    assert app.message.startswith("Can't read the photo card") and app.web is None
+    hw.usb_mount_error, hw.remount_fixes = None, True
+    run(app, hw, 15)
+    assert hw.display.frames[-1][0] == "photo" and app.web is not None
+    assert log.has("cannot mount after USB")
+
+
+def test_no_photos_message_while_lent(tmp_path):
+    hw, app, log = boot(tmp_path, {})
+    hw.usb = hw.usb_locked = True
+    run(app, hw, 12)
+    assert "eject the drive" in app.message
+    with open(os.path.join(hw.sd_root, "photos", "a.jpg"), "wb") as f:
+        f.write(pillow_jpeg(800, 600))
+    hw.usb_locked = False
+    run(app, hw, 12)
+    assert hw.display.frames[-1][0] == "photo"

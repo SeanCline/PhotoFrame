@@ -6,7 +6,7 @@ simulator and in tests. Nothing in here may stop the slideshow: every
 failure is logged and the frame carries on with what still works.
 
 startup: watchdog -> SD -> config -> display -> RTC -> Wi-Fi/NTP -> web UI
-loop:    web poll -> schedule -> show prepared photo when due -> prepare next
+loop:    web poll -> card and USB -> schedule -> show prepared photo when due -> prepare next
 """
 
 from frame import config, geometry, library, schedule
@@ -17,6 +17,7 @@ from frame import jpeginfo
 WATCHDOG_S = 60
 SD_RETRY_S = 10
 CARD_CHECK_S = 10
+USB_CHECK_S = 5
 WIFI_RETRY_S = 600
 NTP_EVERY_S = 24 * 3600
 SCHEDULE_CHECK_S = 20
@@ -48,6 +49,10 @@ class App:
         self.last_schedule = None
         self.last_card_check = 0
         self.card_lost_at = None  # when the card stopped answering, or None
+        self.card_fault = ""
+        self.last_usb_check = None
+        self.lent = None  # to a computer over USB: "offered", then "taken"
+        self.usb_served = False  # the card has been lent since USB was connected
 
     # ---- startup -------------------------------------------------------
 
@@ -184,6 +189,7 @@ class App:
         now = hw.monotonic()
         busy = self._poll_web()
         self._check_card(now)
+        self._share_card(now)
         if self.library_changed and self.card_lost_at is None:
             self._update_library()
         self._apply_schedule(now)
@@ -256,11 +262,7 @@ class App:
         if self.card_lost_at is None:
             if self.hw.card_ok():
                 return
-            self.card_lost_at = now
-            self.log("card: stopped answering")
-            self.log.detach()
-            # An open download or upload would hold a file on the old mount.
-            self._stop_web()
+            self._lose_card(now, "stopped answering")
         self.hw.feed()
         try:
             root = self.hw.remount_sd()
@@ -271,14 +273,65 @@ class App:
         self.hw.feed()
         lost, self.card_lost_at = self.card_lost_at, None
         self.log.attach(root + "/frame.log")
-        self.log("card: stopped answering; mounted again after %ds" % (self.hw.monotonic() - lost))
+        self.log("card: %s; mounted again after %ds" % (self.card_fault, self.hw.monotonic() - lost))
+        self._reread_card()
+        if self.pool is not None:
+            self._start_web()
+
+    def _lose_card(self, now, fault):
+        self.card_lost_at = now
+        self.card_fault = fault
+        self.lent = None
+        self.store.lent = self.usb_served = False
+        self.log("card: " + fault)
+        self.log.detach()
+        # An open download or upload would hold a file on the old mount.
+        self._stop_web()
+
+    def _reread_card(self):
         if self.message is not None:
             self.message = None
             self.next_switch = 0  # replace the message at once
-        self.library_changed = True  # it may be a different card
+        self.library_changed = True
         self.store.dates.clear()
-        if self.pool is not None:
-            self._start_web()
+
+    def _share_card(self, now):
+        """Lend the card to a computer connected over USB, until it ejects the
+        drive. Meanwhile the slideshow goes on, but nothing here may write."""
+        if self.card_lost_at is not None or (
+                self.last_usb_check is not None and now - self.last_usb_check < USB_CHECK_S):
+            return
+        self.last_usb_check = now
+        hw = self.hw
+        connected = hw.usb_connected()
+        if self.lent is None:
+            if not connected:
+                self.usb_served = False
+            elif not self.usb_served and hw.lend_card():
+                # Once per connection. After an eject the frame keeps the
+                # card, or the drive would come straight back.
+                self.usb_served = self.store.lent = True
+                self.lent = "offered"
+                self.log.detach()
+                self.log("usb: lent the card to the computer")
+            return
+        if self.lent == "offered" and connected:
+            # Not taken yet looks the same as ejected, so wait for it.
+            if hw.computer_has_card():
+                self.lent = "taken"
+            return
+        try:
+            if not hw.take_card_back():
+                return
+        except OSError as e:
+            self._lose_card(now, "cannot mount after USB (%s)" % e)
+            self.last_card_check = None
+            return
+        self.lent = None
+        self.store.lent = False
+        self.log.attach(self.store.root + "/frame.log")
+        self.log("usb: the computer has let go of the card")
+        self._reread_card()
 
     def _card_message(self):
         text = "Can't read the photo card\nUnplug the frame, then plug it back in"
@@ -336,7 +389,9 @@ class App:
     def _no_photos(self):
         addr = self.hw.address() if self.web is not None else None
         text = "No photos to show"
-        if addr:
+        if self.lent:
+            text += "\nCopy some to the photos folder, then eject the drive"
+        elif addr:
             text += "\nAdd some at http://%s/" % addr
         if text != self.message:
             self.message = text

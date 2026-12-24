@@ -126,6 +126,7 @@ class PhotoStore:
         self.validate = validate  # path -> info, raises on a bad file
         self.on_change = on_change
         self._statvfs = statvfs if statvfs is not None else getattr(os, "statvfs", None)
+        self.lent = False  # a computer has the card over USB, so don't write
         self.dates = {}  # name -> sortable date, filled in by read_date()
 
     def prepare(self):
@@ -199,7 +200,12 @@ class PhotoStore:
         except OSError:
             return None
 
+    def _check_writable(self):
+        if self.lent:
+            raise StoreError("a computer is using the card over USB; eject the drive there first", 503)
+
     def begin_upload(self, name, size):
+        self._check_writable()
         if not library.is_valid_upload_name(name):
             raise StoreError("invalid file name (use letters, digits, . _ - and .jpg)")
         if size <= 0 or size > MAX_PHOTO_BYTES:
@@ -212,6 +218,7 @@ class PhotoStore:
         return Upload(self, name, size)
 
     def begin_thumb(self, name, size):
+        self._check_writable()
         if not library.is_listable(name) or name not in self.names():
             raise StoreError("no such photo", 404)
         if size <= 0 or size > MAX_THUMB_BYTES:
@@ -219,6 +226,7 @@ class PhotoStore:
         return ThumbUpload(self, name, size)
 
     def delete(self, name):
+        self._check_writable()
         # Only names that are listed can be deleted, so no path tricks reach
         # os.remove even for names copied on from a PC.
         if not library.is_listable(name) or name not in self.names():

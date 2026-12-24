@@ -17,7 +17,9 @@ each head, so about 6 mm long.
 
 ## What you need
 
-- A Guition JC8012P4A1 board.
+- A Guition JC8012P4A1 board with an ESP32-P4 of chip revision **v3.x** (v3.1
+  or later). Boards with older chips can't run this firmware. Step 1 shows how
+  to check, and the seller may be able to tell you before you buy.
 - A microSD card, FAT32-formatted.
 - Python 3 on a computer, with `pip install esptool`.
 
@@ -46,20 +48,20 @@ run's summary page:
 
 | Artifact | What it is |
 | --- | --- |
-| `guition_jc8012p4a1` | CircuitPython for ESP32-P4 chips that report revision v1.x |
-| `guition_jc8012p4a1_rev3` | CircuitPython for ESP32-P4 chips that report revision v3.x |
-| `c6_updater`, `c6_updater_rev3` | installs the Wi-Fi firmware on the ESP32-C6; for ESP32-P4 v1.x and v3.x |
+| `guition_jc8012p4a1_rev3` | CircuitPython 11.0.1 for the ESP32-P4 |
+| `c6_updater_rev3` | installs the Wi-Fi firmware on the ESP32-C6 |
 | `esp32c6-hosted` | the Wi-Fi firmware by itself (ESP-Hosted 2.12.13), for [flashing it over serial](docs/c6-serial.md) |
 
-The two chip revisions need different builds; a build for one won't boot on
-the other. To find out which one you have, connect the board's USB-serial
-port (the one that shows up as a CH340 serial device) and run:
+To check the chip revision, connect the board's USB-serial port (the one that
+shows up as a CH340 serial device) and run:
 
 ```
 esptool --port COM5 chip-id
 ```
 
-Look for `Chip type: ESP32-P4 (revision v1.3)` or similar in the output.
+Look for `Chip type: ESP32-P4 (revision v3.1)` or similar in the output. If it
+says v1.x, stop here: this firmware won't start on it. The code on the back of
+the case, and "v1" or "v2" in a listing, are about the screen, not the chip.
 Use `/dev/ttyUSB0` or the equivalent instead of `COM5` on Linux and macOS.
 
 ### 2. Back up the ESP32-P4
@@ -85,8 +87,7 @@ connect, so replace it with the one built alongside the CircuitPython
 firmware.
 
 The updater is a program for the ESP32-P4 that does this over the board's own
-wiring. Use the artifact that matches the revision from step 1. This erases
-everything on the ESP32-P4 first:
+wiring. This erases everything on the ESP32-P4 first:
 
 ```
 esptool --port COM5 write-flash --erase-all 0x0 c6-updater.bin
@@ -109,8 +110,6 @@ the updater can't reach the C6, see [`docs/c6-serial.md`](docs/c6-serial.md).
 
 ### 4. Flash CircuitPython to the ESP32-P4
 
-Use the build that matches the revision from step 1:
-
 ```
 esptool --port COM5 write-flash 0x0 firmware.bin
 ```
@@ -128,14 +127,27 @@ Tap **RST** when it finishes.
 3. Tap **RST**.
 
 With no photos on the card, the screen shows the address of the photo page.
-Sign in with any user name and `web_password`. You can also copy JPEGs
-straight into `photos/` on the card, which the frame creates.
+Sign in with any user name and `web_password`, or copy photos over USB.
 
 To update the frame later, repeat steps 2 and 3.
 
 Leave `CIRCUITPY_WIFI_SSID` and `CIRCUITPY_WEB_API_PASSWORD` out of
 CircuitPython's `settings.toml`. If they are set, CircuitPython opens its
 own web workflow server as well.
+
+## Using the card over USB
+
+Connect the high-speed USB port to a computer. After a few seconds the SD card
+appears as a second drive, next to `CIRCUITPY`. Put JPEGs in its `photos`
+folder, or edit `frame.toml`, then **eject the drive**. The frame shows the new
+photos within a few seconds. Changes to `frame.toml` need a tap on **RST**.
+
+Only one side can write to the card without damaging it. While the computer
+has the drive, the slideshow goes on, but the photo page can't add or delete
+photos and nothing is written to `frame.log`. After you eject it, the drive
+comes back read-only; unplug the cable and plug it in again to make more
+changes. Pulling the cable or tapping **RST** without ejecting can lose files,
+as with any USB drive.
 
 ## Settings
 
@@ -166,9 +178,10 @@ means `"name"`.
 ## If something is wrong
 
 - **Black screen.** The panel came in two versions. `panel = "auto"` picks
-  `v2` on the v3.x chip build and `v1` otherwise. If the screen stays dark,
-  set `panel = "v2"` when the code on the back of the case is 2628 or
-  higher, and `"v1"` when it is lower.
+  `v2`. If the screen stays dark and the code on the back of the case is lower
+  than 2628, set `panel = "v1"`.
+- **The photo page says a computer is using the card.** Eject the card's
+  drive on that computer, or restart the frame.
 - **Errors and skipped photos** are written to `frame.log` on the SD card.
   You can also watch the serial console on the high-speed USB port.
 - **"Can't read the photo card".** The card stopped answering and the frame
@@ -199,7 +212,7 @@ python -m venv .venv
 | Path | Contents |
 | --- | --- |
 | `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
-| `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
+| `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml`; only `_rev3` is built |
 | `firmware/patches/` | fixes to CircuitPython and ESP-IDF that the build applies |
 | `firmware/c6_updater/` | the ESP32-P4 program that updates the ESP32-C6, built by the same workflow |
 | `hardware/` | the stand (OpenSCAD) |
