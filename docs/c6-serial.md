@@ -29,7 +29,8 @@ Pin 1 has the square pad:
    esptool --chip esp32c6 --port COM7 --before no-reset read-flash 0 ALL c6-factory.bin
    ```
 
-5. Flash the `esp32c6-hosted` artifact:
+5. Download `esp32c6-hosted` from the same page as the other firmware (step 1 in
+   the README), unzip it and flash it:
 
    ```
    esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin

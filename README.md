@@ -17,123 +17,116 @@ each head, so about 6 mm long.
 
 ## What you need
 
-- A Guition JC8012P4A1 board with an ESP32-P4 of chip revision **v3.x** (v3.1
-  or later). Boards with older chips can't run this firmware. Step 1 shows how
-  to check, and the seller may be able to tell you before you buy.
-- A microSD card, FAT32-formatted.
-- Python 3 on a computer, with `pip install esptool`.
+- A Guition JC8012P4A1 board whose ESP32-P4 chip is revision **v3.1 or later**.
+  Older chips can't run this firmware. Step 2 shows how to check.
+- A microSD card, formatted as FAT32.
+- A USB-C cable, and a computer with Python 3.
 
-## Flashing
+## Installing
 
-The board has three USB-C ports, all on the ESP32-P4. Any of them powers it.
-To tell them apart, plug each in and watch Device Manager (or `ls /dev/tty*`):
+The board has three USB-C ports. You need two of them:
 
-| Port | Wired to | Shows up as | Use it for |
-| --- | --- | --- | --- |
-| UART | a CH340 to the P4's UART0 | `USB-SERIAL CH340 (COMx)` | esptool, every step below |
-| USB (high speed) | the P4's USB 2.0 OTG | nothing until CircuitPython runs, then the `CIRCUITPY` drive | step 5 onward |
-| USB1 (full speed) | the P4's own USB serial/JTAG | `USB JTAG/serial debug unit` (also a COM port) | not needed |
+- **Serial port:** shows up on the computer as `USB-SERIAL CH340`. Use it for
+  steps 2 to 4.
+- **High-speed port:** shows up as a drive called `CIRCUITPY`, but only after
+  step 4. Use it for step 5.
 
-The ESP32 chips have no DFU mode. esptool talks to their ROM bootloader
-instead, and normally puts them into it on its own. If it can't, hold
-**BOOT**, tap **RST**, release **BOOT**, and try again.
+If you see `USB JTAG/serial debug unit`, that's the third port. Try another.
 
-### 1. Get the firmware
+The commands below use `COM5`. Replace it with your serial port: Device
+Manager lists it on Windows, and on Linux it's usually `/dev/ttyUSB0`.
 
-Stock CircuitPython has no build for this board, and its ESP32-P4 builds
-leave Wi-Fi off, so the board definitions in `firmware/boards/` are built
-by the **Firmware** workflow on GitHub Actions. Run it from the Actions
-tab, or push a change under `firmware/`. Download the artifacts from the
-run's summary page:
+### 1. Download the firmware
 
-| Artifact | What it is |
-| --- | --- |
-| `guition_jc8012p4a1_rev3` | CircuitPython 11.0.1 for the ESP32-P4 |
-| `c6_updater_rev3` | installs the Wi-Fi firmware on the ESP32-C6 |
-| `esp32c6-hosted` | the Wi-Fi firmware by itself (ESP-Hosted 2.12.13), for [flashing it over serial](docs/c6-serial.md) |
+Sign in to GitHub and open the latest successful run of the
+[Firmware workflow](https://github.com/SeanCline/PhotoFrame/actions/workflows/firmware.yml).
+Download these two files from the bottom of the page, and **unzip them**:
 
-To check the chip revision, connect the board's USB-serial port (the one that
-shows up as a CH340 serial device) and run:
+- `c6_updater_rev3` contains `c6-updater.bin`, which updates the Wi-Fi chip.
+- `guition_jc8012p4a1_rev3` contains `firmware.bin`, which is CircuitPython.
+
+GitHub deletes these files after 90 days. If they're gone, fork this repository
+and run the workflow from your fork's Actions tab.
+
+Then install the flashing tool:
+
+```
+pip install esptool
+```
+
+### 2. Check the chip and back it up
+
+Connect the serial port and run:
 
 ```
 esptool --port COM5 chip-id
 ```
 
-Look for `Chip type: ESP32-P4 (revision v3.1)` or similar in the output. If it
-says v1.x, stop here: this firmware won't start on it. The code on the back of
-the case, and "v1" or "v2" in a listing, are about the screen, not the chip.
-Use `/dev/ttyUSB0` or the equivalent instead of `COM5` on Linux and macOS.
+Look for `ESP32-P4 (revision v3.1)` or higher. If it says v1.x, stop here. (A
+"v1" or "v2" in the seller's listing is the screen version, not the chip.)
 
-### 2. Back up the ESP32-P4
-
-Save Guition's factory demo first, so it can go back on later. This reads
-the whole flash, which takes a few minutes:
+Next, save the factory software in case you ever want it back. This takes a few
+minutes:
 
 ```
-esptool --port COM5 --baud 921600 read-flash 0 ALL p4-factory.bin
+esptool --port COM5 read-flash 0 ALL p4-factory.bin
 ```
 
-If it fails partway, run it again without `--baud 921600`. It's slower, but
-some v3.x chips have trouble switching speed.
+### 3. Update the Wi-Fi chip
 
-To put the demo back later: `esptool --port COM5 write-flash 0x0 p4-factory.bin`.
-
-### 3. Flash the ESP32-C6
-
-The ESP32-P4 has no radio. Wi-Fi goes through the ESP32-C6, which runs
-Espressif's ESP-Hosted firmware. CircuitPython's driver has to match the
-version on the C6. Boards have shipped with 2.3.2, which is too old to
-connect, so replace it with the one built alongside the CircuitPython
-firmware.
-
-The updater is a program for the ESP32-P4 that does this over the board's own
-wiring. This erases everything on the ESP32-P4 first:
+Wi-Fi runs on a second chip, an ESP32-C6. Its factory firmware is too old to
+connect, so this step updates it. It erases the ESP32-P4, so finish the backup
+first.
 
 ```
 esptool --port COM5 write-flash --erase-all 0x0 c6-updater.bin
 ```
 
-Then open the same port in a serial terminal at 115200 baud. The update takes
-a minute or two and restarts the board once. Keep the power on until this
-appears, then go on to step 4:
+Open the same port in a serial terminal at 115200 baud and wait a minute or two
+for this message. Don't unplug the board before it appears.
 
 ```
 *** DONE: the C6 runs ESP-Hosted 2.12.13. Now flash CircuitPython to the ESP32-P4. ***
 ```
 
-This only has to be done once. It also works on a board that already runs the
-frame: leave out `--erase-all`, then flash CircuitPython again. The files on
-`CIRCUITPY` stay.
+Close the terminal before the next step. You only need to do this step once.
 
-Guition's C6 firmware can't be read back this way. To back it up first, or if
-the updater can't reach the C6, see [`docs/c6-serial.md`](docs/c6-serial.md).
+If the update fails, or you want to back up the Wi-Fi chip first, see
+[`docs/c6-serial.md`](docs/c6-serial.md).
 
-### 4. Flash CircuitPython to the ESP32-P4
+### 4. Install CircuitPython
 
 ```
 esptool --port COM5 write-flash 0x0 firmware.bin
 ```
 
-Tap **RST** when it finishes.
+Unplug the board when it finishes.
 
 ### 5. Copy the files
 
-1. Copy [`sd/frame.toml`](sd/frame.toml) to the SD card and edit it there.
-   Fill in the Wi-Fi details and `web_password`, and check
-   `utc_offset_hours` and `dst`.
-2. Put the card in the frame and connect the high-speed USB port. A drive
-   called `CIRCUITPY` appears. Copy everything inside this repository's
-   `circuitpy/` folder onto it.
-3. Tap **RST**.
+1. Copy [`sd/frame.toml`](sd/frame.toml) to the SD card. Open it in a text
+   editor and set your Wi-Fi details, a `web_password` and your time zone.
+2. Put the card in the board and connect the high-speed port. The `CIRCUITPY`
+   drive appears.
+3. Copy everything inside this repository's `circuitpy/` folder to that drive.
+4. Unplug the board and plug it back in, or tap **RST**.
 
-With no photos on the card, the screen shows the address of the photo page.
-Sign in with any user name and `web_password`, or copy photos over USB.
+The screen now shows the address of the photo page. Open it in a browser and
+sign in with your `web_password` and any user name. You can also
+[copy photos over USB](#using-the-card-over-usb).
 
-To update the frame later, repeat steps 2 and 3.
+### Updating
 
-Leave `CIRCUITPY_WIFI_SSID` and `CIRCUITPY_WEB_API_PASSWORD` out of
-CircuitPython's `settings.toml`. If they are set, CircuitPython opens its
-own web workflow server as well.
+To update the frame's code, copy the `circuitpy/` folder again and restart the
+board. To update CircuitPython, repeat step 4; your files stay in place.
+
+### If flashing doesn't work
+
+- **esptool can't connect.** Close any program using the serial port. If that
+  doesn't help, hold **BOOT**, tap **RST**, release **BOOT** and try again. The
+  buttons are on the circuit board and may be hidden by the case.
+- **Putting the factory software back.** Run
+  `esptool --port COM5 write-flash 0x0 p4-factory.bin`.
 
 ## Using the card over USB
 
@@ -152,6 +145,9 @@ as with any USB drive.
 ## Settings
 
 Everything in `frame.toml` takes effect at the next start.
+
+Don't set `CIRCUITPY_WIFI_SSID` or `CIRCUITPY_WEB_API_PASSWORD` in
+CircuitPython's own `settings.toml`. They start a second web server.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -194,7 +190,8 @@ means `"name"`.
   released starts the bootloader instead. Fix the cause, or rename `code.py`
   to stop the frame, then tap **RST**.
 - **No Wi-Fi.** Check `frame.log`. If the C6 still has its factory
-  firmware, flash it (step 3). If the frame connects but can't be reached,
+  firmware, update it: do step 3 without `--erase-all`, which keeps your
+  files, then step 4. If the frame connects but can't be reached,
   check that the router allows connections between Wi-Fi devices.
 
 ## Development
