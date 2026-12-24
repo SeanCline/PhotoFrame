@@ -58,9 +58,9 @@ module plate() {
     for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) boss();
 }
 
-// A cove into the plate and a rounded top edge. The cove spills into the
-// opening at the middle screws, where the opening's cut takes it off again.
-module boss(cove = 2, round = 1) rotate_extrude() difference() {
+// A cove into the plate and a rounded top edge. The cove spills past
+// the tabs at the middle screws, where the opening's cut takes it off again.
+module boss(cove = boss_h - t, round = 1) rotate_extrude() difference() {
     intersection() {
         union() {
             square([boss_d / 2 + cove, t + cove]);
@@ -123,6 +123,17 @@ module sweep() {
     }
 }
 
+// What the opening must leave alone: the plate outside the bevel, and a tab
+// from there to each middle screw. The bevel alone would undercut those bosses
+// and leave them joined to the plate by a sliver at the front.
+module solid_rim(flare = 6) offset(r = -flare) offset(delta = flare) {
+    difference() { square([W, H], center = true); around_box(gap + t); }
+    for (x = inserts_x, y = inserts_y) translate(P(x, y)) {
+        circle(d = boss_d);
+        translate([-boss_d / 2, y < H / 2 ? 0 : -inserts_y[0]]) square([boss_d, inserts_y[0]]);
+    }
+}
+
 module cutters() {
     // The opening: bevelled through the plate so a plug can come in at an
     // angle, then an arch through the sweep. A flat top to the arch would
@@ -145,7 +156,7 @@ module cutters() {
                 translate([-W, t]) square(2 * W);  // leaves the bevel through the plate alone
             }
         }
-        for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) cylinder(d = boss_d, h = 99, center = true);
+        translate([0, 0, -2]) linear_extrude(boss_h + 3) solid_rim();
     }
     for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) {
         translate([0, 0, -1]) cylinder(d = screw_d, h = boss_h + 2);
