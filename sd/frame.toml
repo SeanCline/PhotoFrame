@@ -27,6 +27,8 @@ display_off = "22:00"
 # the first Sunday in November; "none" never changes it.
 utc_offset_hours = -5
 dst = "us"                  # or "none"
+# Where to get the time. For more than one server, use a list on one line; they
+# are tried in order: ["192.168.1.1", "pool.ntp.org"]
 ntp_server = "pool.ntp.org"
 
 # Panel revision. "auto" picks from the firmware build; if the screen stays

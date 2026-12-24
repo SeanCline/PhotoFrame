@@ -132,10 +132,14 @@ class App:
 
     def _sync_time(self, now):
         from frame import sntp
-        try:
-            t = sntp.query(self.pool, self.cfg.ntp_server)
-        except Exception as e:
-            self.log("ntp: failed (%s)" % e)
+        for server in self.cfg.ntp_server:
+            self.hw.feed()  # each one can take seconds to time out
+            try:
+                t = sntp.query(self.pool, server)
+                break
+            except Exception as e:
+                self.log("ntp: %s failed (%s)" % (server, e))
+        else:
             return
         self.last_ntp = now
         self.hw.set_utc(t)
@@ -148,8 +152,8 @@ class App:
                                schedule.weekday(days))
             except Exception as e:
                 self.log("rtc: write failed (%s)" % e)
-        self.log("ntp: time is %04d-%02d-%02d %02d:%02d UTC" % (y, mo, d, secs // 3600,
-                                                                 secs // 60 % 60))
+        self.log("ntp: time is %04d-%02d-%02d %02d:%02d UTC, from %s" % (
+            y, mo, d, secs // 3600, secs // 60 % 60, server))
 
     def _start_web(self):
         if self.web is not None or self.card_lost_at is not None:

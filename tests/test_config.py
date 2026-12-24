@@ -160,3 +160,29 @@ def test_template_has_every_setting_at_its_default():
     # shuffle still works on older cards, but order replaces it for new ones.
     for key in set(config.SCHEMA) - {"shuffle"}:
         assert key + " =" in text, key
+
+
+@pytest.mark.parametrize("text,servers", [
+    ('"a.example"', ["a.example"]),
+    ('["a.example", \'b.example\']  # two', ["a.example", "b.example"]),
+    ('["a.example",]', ["a.example"]),
+    ('["a]b", "c#d"]', ["a]b", "c#d"]),
+    ("[]", []),
+])
+def test_ntp_server_takes_one_or_a_list(text, servers):
+    v, problems = config.parse("ntp_server = " + text)
+    assert problems == [] and v["ntp_server"] == servers
+
+
+@pytest.mark.parametrize("text", [
+    '["a.example"', "[", '["a.example" "b.example"]', "[1, 2]", "[a.example]", '["a"] junk',
+    '["a", , "b"]', '["a" # ]', '["a", "b", "c", "d", "e", "f"]', '["unterminated]', "5",
+])
+def test_bad_ntp_lists_fall_back(text):
+    v, problems = config.parse("ntp_server = " + text + "\nbrightness = 0.5")
+    assert v["ntp_server"] == ["pool.ntp.org"] and len(problems) == 1 and v["brightness"] == 0.5
+
+
+def test_lists_are_refused_where_a_string_is_expected():
+    v, problems = config.parse('wifi_ssid = ["a"]\npanel = ["v1"]')
+    assert v["wifi_ssid"] == "" and v["panel"] == "auto" and len(problems) == 2

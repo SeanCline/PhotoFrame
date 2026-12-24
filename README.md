@@ -165,7 +165,7 @@ Everything in `frame.toml` takes effect at the next start.
 | `display_on`, `display_off` | `"07:00"`, `"22:00"` | screen schedule, local 24-hour time; equal times mean always on |
 | `utc_offset_hours` | `-5` | standard (winter) time; -5 is US Eastern, -8 US Pacific |
 | `dst` | `"us"` | `"us"` applies US daylight saving; `"none"` never changes the clock |
-| `ntp_server` | `"pool.ntp.org"` | where the clock is set from |
+| `ntp_server` | `"pool.ntp.org"` | where the clock is set from; a list such as `["192.168.1.1", "pool.ntp.org"]` is tried in order (up to 5) |
 | `panel` | `"auto"` | screen revision; see below |
 
 With `order = "date"`, the frame uses the date the photo was taken, which

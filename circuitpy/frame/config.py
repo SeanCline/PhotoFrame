@@ -33,6 +33,19 @@ def _string(maxlen):
     return check
 
 
+def _strings(maxlen, maxcount):
+    """One string or a list of them; always gives a list."""
+    one = _string(maxlen)
+
+    def check(v):
+        if not isinstance(v, list):
+            v = [v]
+        if len(v) > maxcount:
+            raise ValueError("more than %d entries" % maxcount)
+        return [one(s) for s in v]
+    return check
+
+
 def _int_range(lo, hi):
     def check(v):
         if isinstance(v, bool) or not isinstance(v, int):
@@ -74,7 +87,7 @@ SCHEMA = {
     "wifi_password": ("", _string(64)),
     "seconds_per_photo": (60, _int_range(10, 86400)),
     "brightness": (0.8, _num_range(0.0, 1.0)),
-    "ntp_server": ("pool.ntp.org", _string(253)),
+    "ntp_server": ("pool.ntp.org", _strings(253, 5)),
     "utc_offset_hours": (-5, _num_range(-12.0, 14.0)),
     "dst": ("us", _choice("us", "none")),
     "orientation": ("landscape", _choice("landscape", "portrait")),
@@ -122,17 +135,15 @@ def _rest_is_comment(rest):
         raise ValueError("unexpected text after value")
 
 
-def _parse_value(s):
-    if not s:
-        raise ValueError("missing value")
+def _parse_string(s):
+    """Parse the quoted string that s starts with. Returns (string, rest)."""
     if s[0] == '"':
         out = []
         i = 1
         while i < len(s):
             c = s[i]
             if c == '"':
-                _rest_is_comment(s[i + 1:])
-                return "".join(out)
+                return "".join(out), s[i + 1:]
             if c == "\\":
                 i += 1
                 if i >= len(s) or s[i] not in _ESCAPES:
@@ -142,12 +153,39 @@ def _parse_value(s):
                 out.append(c)
             i += 1
         raise ValueError("unterminated string")
-    if s[0] == "'":
-        end = s.find("'", 1)
-        if end < 0:
-            raise ValueError("unterminated string")
-        _rest_is_comment(s[end + 1:])
-        return s[1:end]
+    end = s.find("'", 1)
+    if end < 0:
+        raise ValueError("unterminated string")
+    return s[1:end], s[end + 1:]
+
+
+def _parse_list(s):
+    """Parse the list of strings that s starts with. Returns (list, rest)."""
+    out = []
+    s = s[1:].strip()
+    while True:
+        if not s or s[0] == "#":
+            raise ValueError("a list must end with ] on the same line")
+        if s[0] == "]":
+            return out, s[1:]
+        if s[0] not in "\"'":
+            raise ValueError("expected quoted strings in the list")
+        item, s = _parse_string(s)
+        out.append(item)
+        s = s.strip()
+        if s and s[0] == ",":
+            s = s[1:].strip()
+        elif s and s[0] not in "]#":
+            raise ValueError("expected a comma between list entries")
+
+
+def _parse_value(s):
+    if not s:
+        raise ValueError("missing value")
+    if s[0] in "\"'[":
+        value, rest = _parse_list(s) if s[0] == "[" else _parse_string(s)
+        _rest_is_comment(rest)
+        return value
 
     hash_at = s.find("#")
     token = (s if hash_at < 0 else s[:hash_at]).strip()

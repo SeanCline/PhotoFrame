@@ -219,7 +219,7 @@ def test_rtc_time_used_and_ntp_failure_logged(tmp_path):
     rtc = sim.SimRTC((2026, 12, 8, 12, 0, 0))
     hw, app, log = boot(tmp_path, {"a.jpg": pillow_jpeg()}, rtc=rtc)
     assert hw.utc() == schedule.epoch_from_tuple(2026, 12, 8, 12, 0, 0)
-    assert log.has("ntp: failed")
+    assert log.has("ntp: pool.ntp.org failed")
 
 
 def test_ntp_time_written_to_rtc(tmp_path, monkeypatch):
@@ -454,3 +454,19 @@ def test_no_photos_message_while_lent(tmp_path):
     hw.usb_locked = False
     run(app, hw, 12)
     assert hw.display.frames[-1][0] == "photo"
+
+
+def test_ntp_servers_are_tried_in_order(tmp_path, monkeypatch):
+    asked = []
+
+    def query(pool, server, timeout_s=5.0):
+        asked.append(server)
+        if server == "down.example":
+            raise OSError("timed out")
+        return NOON_EDT + 100
+
+    monkeypatch.setattr(sntp, "query", query)
+    toml = TOML + 'ntp_server = ["down.example", "up.example", "unused.example"]\n'
+    hw, app, log = boot(tmp_path, {}, toml)
+    assert asked == ["down.example", "up.example"] and hw.utc() == NOON_EDT + 100
+    assert log.has("ntp: down.example failed (timed out)") and log.has("UTC, from up.example")
