@@ -10,9 +10,8 @@
 // behind, checked against the module.
 //
 // openscad -o stand.stl -D 'part="print"' stand.scad
-// Prints face down. The 45-degree wedge under the sweep makes it self-
-// supporting except where the sweep crosses the box cutout: slice with
-// supports on the build plate only, which puts them there and nowhere else.
+// Prints face down without supports: a 45-degree wedge carries the sweep off
+// the plate, and the opening through the sweep closes in a 45-degree arch.
 
 part = "stand";  // stand (as it stands) | print | frame (module, for previews) | check (must be empty)
 
@@ -30,12 +29,11 @@ t = 6;          // sheet thickness
 tilt = 15;      // lean back from vertical
 sweep = 133;    // the sweep meets the plate this far up the frame, and the table this far behind it
 inset = 3;      // plate edge inside the module outline
-clear = 5;      // between the box and the sweep behind it
 gap = 20;       // around the box, for fingers and plugs; widens by t through the plate
 foot = 100;     // width of the sweep where it meets the table
 fillet = 4;     // radius where the sweep and its wedge meet the plate
-corner = 20;    // radius of the opening's corners in the sweep, where the load turns into the plate
-arch = 12;      // the same corners under the sweep, beside the box
+arch = 15;      // radius where the sides of the opening turn in toward its point
+tip = 4;        // radius of that point; the only part of the arch that has to bridge
 screw_d = 2.9;  // M2.5 button head, which bears on a flat boss: no countersink
 floor = 3;      // under the screw head, past the standoff pocket
 boss_d = 14;    // thickens the plate around each screw, and keeps it in the opening
@@ -127,25 +125,25 @@ module sweep() {
 
 module cutters() {
     // The opening: bevelled through the plate so a plug can come in at an
-    // angle, then a tunnel under the sweep where it passes close to the box.
+    // angle, then an arch through the sweep. A flat top to the arch would
+    // clear the box too, but would print in mid-air right across the stand.
     x0 = P(box[0], 0)[0] - gap - t;  x1 = P(box[2], 0)[0] + gap + t;
-    top = P(0, box[1])[1] + gap + t;
-    roof = box_depth + clear;
-    // The tunnel alone would leave the sweep a knife edge where it breaks
-    // through, so the window goes a little further down and squares it off.
-    window = sweep - H / 2 - sqrt(pow(R - t, 2) - pow(R - roof, 2)) - 4;
+    // Puts the tip where its tangents to the lower circles run at 45 degrees.
+    tip_z = t + max(-x0, x1) - arch + sqrt(2) * (arch - tip);
     difference() {
         union() {
             hull() {
                 translate([0, 0, -1]) linear_extrude(.01) around_box(gap - 1);
                 translate([0, 0, t]) linear_extrude(.01) around_box(gap + t);
             }
-            translate([0, top, 0]) rotate([90, 0, 0]) linear_extrude(box[3] - box[1] + 2 * (gap + t)) intersection() {
-                offset(r = arch) offset(delta = -arch) translate([x0, -99]) square([x1 - x0, 99 + roof]);
-                translate([x0, t]) square([x1 - x0, 99]);  // leaves the bevel through the plate alone
+            translate([0, P(0, box[1])[1] + gap + t, 0]) rotate([90, 0, 0]) linear_extrude(H) intersection() {
+                hull() {
+                    translate([x0 + arch, t]) circle(arch);
+                    translate([x1 - arch, t]) circle(arch);
+                    translate([0, tip_z]) circle(tip);
+                }
+                translate([-W, t]) square(2 * W);  // leaves the bevel through the plate alone
             }
-            translate([0, 0, t]) linear_extrude(99) offset(r = corner) offset(delta = -corner)
-                translate([x0, window]) square([x1 - x0, top - window]);
         }
         for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) cylinder(d = boss_d, h = 99, center = true);
     }
@@ -167,7 +165,7 @@ module frame() standing() {
     for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) cylinder(d = standoff_d, h = standoff_h);
 }
 
-assert(sweep > H - box[1] + clear && sweep < H - inserts_y[0] - boss_d / 2,
+assert(sweep > H - box[1] && sweep < H - inserts_y[0] - boss_d / 2,
        "the sweep must meet the plate between the box and the top screws");
 
 if (part == "stand") stand();
