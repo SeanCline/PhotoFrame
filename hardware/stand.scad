@@ -22,17 +22,20 @@ W = 242.8;  H = 158.7;              // module outline, spec sheet
 inserts_x = [14.95, 104.9, 227.85];
 inserts_y = [14.95, 143.75];
 standoff_d = 7.5;  standoff_h = 4.5;  // the inserts stand proud of the back on these
-box = [52.4, 34.2, 189.8, 123.9];   // electronics box: left, top, right, bottom
-box_depth = 10;                     // MEASURE how far the box sticks out
+// From the vendor's structure drawing (JC8012P4A1.pdf).
+box = [51.5, 32.6, 189.9, 126.1];   // electronics box: left, top, right, bottom
+box_depth = 15.5;                   // how far the box sticks out of the back
 
 t = 6;          // sheet thickness
 tilt = 15;      // lean back from vertical
 sweep = 133;    // the sweep meets the plate this far up the frame, and the table this far behind it
 inset = 3;      // plate edge inside the module outline
-clear = 2;      // over the box
+clear = 5;      // between the box and the sweep behind it
 gap = 20;       // around the box, for fingers and plugs; widens by t through the plate
 foot = 100;     // width of the sweep where it meets the table
-fillet = 4;     // radius where the wedge under the sweep meets the plate
+fillet = 4;     // radius where the sweep and its wedge meet the plate
+corner = 20;    // radius of the opening's corners in the sweep, where the load turns into the plate
+arch = 12;      // the same corners under the sweep, beside the box
 screw_d = 2.9;  // M2.5 button head, which bears on a flat boss: no countersink
 floor = 3;      // under the screw head, past the standoff pocket
 boss_d = 14;    // thickens the plate around each screw, and keeps it in the opening
@@ -40,6 +43,7 @@ boss_d = 14;    // thickens the plate around each screw, and keeps it in the ope
 pocket_d = standoff_d + .8;
 pocket_h = standoff_h + .3;  // deeper than the standoff, so the plate bottoms on the back
 boss_h = pocket_h + floor;
+R = sweep * tan((90 - tilt) / 2);  // outer radius of the sweep
 
 $fs = $preview ? .5 : .1;
 $fa = $preview ? .5 : .1;
@@ -81,15 +85,17 @@ module taper(end_r = 40) {
     k = (W - 2 * inset - foot) / 2 / far;
     function hw(z) = foot / 2 + k * (far - z);  // half width
     rotate([90, 0, 0]) linear_extrude(H * 3, center = true)
-        offset(r = end_r) offset(delta = -end_r)
-            polygon([[-hw(-99), -99], [hw(-99), -99], [hw(far), far], [-hw(far), far]]);
+        offset(r = -fillet) offset(delta = fillet) {  // a cove down each side onto the plate
+            offset(r = end_r) offset(delta = -end_r)
+                polygon([[-hw(-99), -99], [hw(-99), -99], [hw(far), far], [-hw(far), far]]);
+            translate([-W, -99]) square([2 * W, 99 + t]);
+        }
 }
 
 // Fillet in the side view (Y back-negative, Z up): an arc of thickness t
 // tangent to the frame's back and to the table, `sweep` from the bottom edge
 // along each.
 module sweep() {
-    R = sweep * tan((90 - tilt) / 2);        // outer radius
     C = [-(sweep * sin(tilt) + R * cos(tilt)), R];
     F = C + R * [cos(tilt), sin(tilt)];      // where it meets the frame's back
     rotate([90, 0, 90]) linear_extrude(W - 2 * inset, center = true) {
@@ -121,14 +127,25 @@ module sweep() {
 
 module cutters() {
     // The opening: bevelled through the plate so a plug can come in at an
-    // angle, then straight through the sweep where it passes close to the back.
+    // angle, then a tunnel under the sweep where it passes close to the box.
+    x0 = P(box[0], 0)[0] - gap - t;  x1 = P(box[2], 0)[0] + gap + t;
+    top = P(0, box[1])[1] + gap + t;
+    roof = box_depth + clear;
+    // The tunnel alone would leave the sweep a knife edge where it breaks
+    // through, so the window goes a little further down and squares it off.
+    window = sweep - H / 2 - sqrt(pow(R - t, 2) - pow(R - roof, 2)) - 4;
     difference() {
         union() {
             hull() {
                 translate([0, 0, -1]) linear_extrude(.01) around_box(gap - 1);
                 translate([0, 0, t]) linear_extrude(.01) around_box(gap + t);
             }
-            translate([0, 0, t]) linear_extrude(box_depth + clear - t) around_box(gap + t);
+            translate([0, top, 0]) rotate([90, 0, 0]) linear_extrude(box[3] - box[1] + 2 * (gap + t)) intersection() {
+                offset(r = arch) offset(delta = -arch) translate([x0, -99]) square([x1 - x0, 99 + roof]);
+                translate([x0, t]) square([x1 - x0, 99]);  // leaves the bevel through the plate alone
+            }
+            translate([0, 0, t]) linear_extrude(99) offset(r = corner) offset(delta = -corner)
+                translate([x0, window]) square([x1 - x0, top - window]);
         }
         for (x = inserts_x, y = inserts_y) translate([each P(x, y), 0]) cylinder(d = boss_d, h = 99, center = true);
     }
