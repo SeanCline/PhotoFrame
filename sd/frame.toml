@@ -10,7 +10,10 @@ wifi_password = ""
 web_password = ""
 
 seconds_per_photo = 60
-order = "random"            # or "name", or "date" (oldest first)
+# Play order: "random", "name" (by file name) or "date" (by date taken, oldest
+# first).
+order = "random"
+
 orientation = "landscape"   # or "portrait"
 portrait_mode = "fit"       # photos that don't match the screen: "fit" or "fill"
 brightness = 0.8
