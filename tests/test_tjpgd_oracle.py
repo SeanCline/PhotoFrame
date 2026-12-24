@@ -6,7 +6,6 @@ when the library has not been built: python tools/tjpgd_host/build.py
 
 import io
 import os
-import sys
 
 import pytest
 from PIL import Image
@@ -15,9 +14,7 @@ from frame import geometry
 from frame.jpeginfo import JpegError, read_info
 from jpegs import (EOI, STANDARD_TABLES, dht, dqt, exif_app1, pillow_jpeg, raw_jpeg, segment,
                    sof, sos)
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "tjpgd_host"))
-import tjpgd  # noqa: E402
+from tools.tjpgd_host import tjpgd
 
 pytestmark = pytest.mark.skipif(not tjpgd.available(), reason="host TJpgDec not built")
 

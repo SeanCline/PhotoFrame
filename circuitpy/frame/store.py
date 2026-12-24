@@ -126,7 +126,6 @@ class PhotoStore:
         self.validate = validate  # path -> info, raises on a bad file
         self.on_change = on_change
         self._statvfs = statvfs if statvfs is not None else getattr(os, "statvfs", None)
-        self.uploading = False
         self.dates = {}  # name -> sortable date, filled in by read_date()
 
     def prepare(self):

@@ -11,14 +11,11 @@ what the panel will show:
 """
 
 import math
-import os
-import sys
 import types
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tjpgd_host"))
-import tjpgd  # noqa: E402
+from tools.tjpgd_host import tjpgd
 
 
 class Bitmap:

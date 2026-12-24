@@ -20,9 +20,6 @@ each head, so about 6 mm long.
 - A Guition JC8012P4A1 board.
 - A microSD card, FAT32-formatted.
 - Python 3 on a computer, with `pip install esptool`.
-- Only to back up the Wi-Fi chip's firmware or to flash it directly: a 3.3 V
-  USB-serial adapter (CP2102, CH340, FT232 or similar) and four or five
-  jumper wires.
 
 ## Flashing
 
@@ -52,7 +49,7 @@ run's summary page:
 | `guition_jc8012p4a1` | CircuitPython for ESP32-P4 chips that report revision v1.x |
 | `guition_jc8012p4a1_rev3` | CircuitPython for ESP32-P4 chips that report revision v3.x |
 | `c6_updater`, `c6_updater_rev3` | installs the Wi-Fi firmware on the ESP32-C6; for ESP32-P4 v1.x and v3.x |
-| `esp32c6-hosted` | the Wi-Fi firmware by itself (ESP-Hosted 2.12.13), for flashing through CN5 |
+| `esp32c6-hosted` | the Wi-Fi firmware by itself (ESP-Hosted 2.12.13), for [flashing it over serial](docs/c6-serial.md) |
 
 The two chip revisions need different builds; a build for one won't boot on
 the other. To find out which one you have, connect the board's USB-serial
@@ -65,7 +62,7 @@ esptool --port COM5 chip-id
 Look for `Chip type: ESP32-P4 (revision v1.3)` or similar in the output.
 Use `/dev/ttyUSB0` or the equivalent instead of `COM5` on Linux and macOS.
 
-### 2. Back up and erase the ESP32-P4
+### 2. Back up the ESP32-P4
 
 Save Guition's factory demo first, so it can go back on later. This reads
 the whole flash, which takes a few minutes:
@@ -76,12 +73,6 @@ esptool --port COM5 --baud 921600 read-flash 0 ALL p4-factory.bin
 
 If it fails partway, run it again without `--baud 921600`. It's slower, but
 some v3.x chips have trouble switching speed.
-
-Then erase it:
-
-```
-esptool --port COM5 erase-flash
-```
 
 To put the demo back later: `esptool --port COM5 write-flash 0x0 p4-factory.bin`.
 
@@ -94,10 +85,11 @@ connect, so replace it with the one built alongside the CircuitPython
 firmware.
 
 The updater is a program for the ESP32-P4 that does this over the board's own
-wiring. Use the artifact that matches the revision from step 1:
+wiring. Use the artifact that matches the revision from step 1. This erases
+everything on the ESP32-P4 first:
 
 ```
-esptool --port COM5 write-flash 0x0 c6-updater.bin
+esptool --port COM5 write-flash --erase-all 0x0 c6-updater.bin
 ```
 
 Then open the same port in a serial terminal at 115200 baud. The update takes
@@ -109,50 +101,11 @@ appears, then go on to step 4:
 ```
 
 This only has to be done once. It also works on a board that already runs the
-frame: flash the updater without erasing, then CircuitPython again. The files
-on `CIRCUITPY` stay.
+frame: leave out `--erase-all`, then flash CircuitPython again. The files on
+`CIRCUITPY` stay.
 
-Guition's C6 firmware can't be read back this way. If you want to be able to
-restore it, make a copy first, as described next.
-
-#### Through CN5 instead
-
-This needs a USB-serial adapter, but works whatever state the C6 is in.
-
-The C6 is programmed through **CN5**, a 2×3 header (or pads) beside it.
-Pin 1 has the square pad:
-
-| CN5 pin | Signal | Connect to |
-| --- | --- | --- |
-| 1 | 3V3 | nothing; the board powers itself |
-| 2 | GND | adapter GND |
-| 3 | C6 TX | adapter RX |
-| 4 | C6 RX | adapter TX |
-| 5 | IO9 (boot) | GND while flashing |
-| 6 | EN (reset) | touch to GND briefly to reset |
-
-1. Power the board from any of its USB ports. Leave the ESP32-P4 erased, as
-   step 2 left it. The P4 also drives the C6's reset line, and CircuitPython
-   would interfere.
-2. Connect GND, TX and RX as above. Connect pin 5 to GND.
-3. Touch pin 6 to GND and release it. The C6 is now waiting for esptool.
-4. Back up Guition's C6 firmware, using the adapter's port:
-
-   ```
-   esptool --chip esp32c6 --port COM7 --before no-reset read-flash 0 ALL c6-factory.bin
-   ```
-
-5. Flash ours:
-
-   ```
-   esptool --chip esp32c6 --port COM7 --before no-reset write-flash 0x0 esp32c6-hosted.bin
-   ```
-
-6. Disconnect pin 5, then touch pin 6 to GND once more so the new firmware
-   starts. Disconnect the adapter.
-
-The factory demo expects the factory C6 firmware, so restore `c6-factory.bin`
-the same way if you put `p4-factory.bin` back.
+Guition's C6 firmware can't be read back this way. To back it up first, or if
+the updater can't reach the C6, see [`docs/c6-serial.md`](docs/c6-serial.md).
 
 ### 4. Flash CircuitPython to the ESP32-P4
 
@@ -164,33 +117,29 @@ esptool --port COM5 write-flash 0x0 firmware.bin
 
 Tap **RST** when it finishes.
 
-### 5. Copy the frame onto it
+### 5. Copy the files
 
-Connect the board's high-speed USB port. A drive called `CIRCUITPY`
-appears. From this repository, run:
+1. Copy [`sd/frame.toml`](sd/frame.toml) to the SD card and edit it there.
+   Fill in the Wi-Fi details and `web_password`, and check
+   `utc_offset_hours` and `dst`.
+2. Put the card in the frame and connect the high-speed USB port. A drive
+   called `CIRCUITPY` appears. Copy everything inside this repository's
+   `circuitpy/` folder onto it.
+3. Tap **RST**.
 
-```
-python tools/deploy.py E:
-```
+With no photos on the card, the screen shows the address of the photo page.
+Sign in with any user name and `web_password`. You can also copy JPEGs
+straight into `photos/` on the card, which the frame creates.
 
-`E:` stands for the `CIRCUITPY` drive (on Linux and macOS, use its mount
-point). The script only copies files: `circuitpy/` in this repository is
-laid out exactly as the drive should be, so dragging its contents onto
-`CIRCUITPY` works just as well. No CircuitPython libraries are needed.
+To update the frame later, repeat steps 2 and 3.
 
-### 6. Set up the SD card
+Leave `CIRCUITPY_WIFI_SSID` and `CIRCUITPY_WEB_API_PASSWORD` out of
+CircuitPython's `settings.toml`. If they are set, CircuitPython opens its
+own web workflow server as well.
 
-With the SD card in this computer, run:
+## Settings
 
-```
-python tools/deploy.py E: --sd F:
-```
-
-`F:` is the SD card. This copies [`sd/frame.toml`](sd/frame.toml) to it,
-with `utc_offset_hours` and `dst` set to this computer's time zone. If the
-card already has a `frame.toml`, it's left alone. You can also copy the
-file by hand. Then edit `frame.toml` on the card. Every setting is in it,
-with a comment and its default:
+Everything in `frame.toml` takes effect at the next start.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -211,19 +160,8 @@ With `order = "date"`, the frame uses the date the photo was taken, which
 cameras save inside the file. If there isn't one, it uses a date in the file
 name, such as `PXL_20260307_161103.jpg`, and then the file's own date.
 Reading the dates makes startup slower; `frame.log` says by how much.
-Changes to `order` take effect at the next start. Older cards may have
-`shuffle` instead: `true` means `"random"` and `false` means `"name"`.
-
-The frame creates `photos/` on the card itself.
-
-Put the card in the frame and power it up. With no photos on the card, the
-screen shows the address of the photo page. Sign in with any user name and
-`web_password`. You can also copy JPEGs straight into `photos/` from a
-computer.
-
-Leave `CIRCUITPY_WIFI_SSID` and `CIRCUITPY_WEB_API_PASSWORD` out of
-CircuitPython's `settings.toml`. If they are set, CircuitPython opens its
-own web workflow server as well.
+Older cards may have `shuffle` instead: `true` means `"random"` and `false`
+means `"name"`.
 
 ## If something is wrong
 
@@ -255,21 +193,19 @@ python -m venv .venv
 .venv/Scripts/pip install -r requirements-dev.txt     # .venv/bin/ on Linux and macOS
 .venv/Scripts/python tools/tjpgd_host/build.py
 .venv/Scripts/python -m pytest
-.venv/Scripts/python -m tools.simulate run path/to/sd   # screen.png + http://127.0.0.1:8080/
+.venv/Scripts/python -m tools.simulate path/to/sd   # screen.png + http://127.0.0.1:8080/
 ```
 
 | Path | Contents |
 | --- | --- |
-| `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `boot.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
+| `circuitpy/` | what goes on `CIRCUITPY`: `code.py`, `safemode.py`, the application in `frame/`, and `sd/`, where the card is mounted |
 | `firmware/boards/` | CircuitPython board definitions, built by `.github/workflows/firmware.yml` |
 | `firmware/patches/` | fixes to CircuitPython and ESP-IDF that the build applies |
 | `firmware/c6_updater/` | the ESP32-P4 program that updates the ESP32-C6, built by the same workflow |
 | `hardware/` | the stand (OpenSCAD) |
 | `tools/sim/`, `tools/simulate.py` | the whole frame on a desktop |
 | `tools/tjpgd_host/` | CircuitPython's JPEG decoder (TJpgDec) built for the desktop |
-| `tools/display_test.py` | starts the display step by step on the board, to find what crashes |
 | `tools/wifi_test.py` | checks the Wi-Fi chip and connection on the board |
-| `tools/initseq.py` | converts panel init code into `circuitpy/frame/panels.py` |
 | `tests/` | pytest suite |
 
 ## License

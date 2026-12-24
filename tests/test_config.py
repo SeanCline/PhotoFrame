@@ -1,6 +1,10 @@
+import os
+
 import pytest
 
 from frame import config
+
+TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "sd", "frame.toml")
 
 FULL = '''
 # Frame settings
@@ -146,3 +150,13 @@ def test_load_oversized_file(tmp_path):
 def test_order_and_older_shuffle(text, order):
     v, problems = config.parse(text)
     assert v["order"] == order and problems == []
+
+
+def test_template_has_every_setting_at_its_default():
+    with open(TEMPLATE, encoding="utf-8") as f:
+        text = f.read()
+    values, problems = config.parse(text)
+    assert problems == [] and values == config.defaults()
+    # shuffle still works on older cards, but order replaces it for new ones.
+    for key in set(config.SCHEMA) - {"shuffle"}:
+        assert key + " =" in text, key

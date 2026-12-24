@@ -8,7 +8,6 @@ offline. No traffic leaves the computer.
 
 import socket
 
-import numpy as np
 from PIL import Image, ImageDraw
 
 from frame import geometry
@@ -45,7 +44,7 @@ class SimDisplay:
 
     def _emit(self, kind, img):
         self.frames.append((kind, img))
-        # Tests look at the last few; a long `simulate run` would otherwise
+        # Tests look at the last few; a long simulator run would otherwise
         # hold every screen it ever showed.
         del self.frames[:-8]
         if self.on_frame:
@@ -174,7 +173,3 @@ class SimHardware:
 
     def address(self):
         return "127.0.0.1" if self.connected else None
-
-
-def screen_array(display):
-    return np.asarray(display.screen())

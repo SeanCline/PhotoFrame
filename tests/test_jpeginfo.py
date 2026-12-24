@@ -21,7 +21,7 @@ def inspect_bytes(tmp_path, data, name="x.jpg"):
 
 def test_baseline_dimensions():
     i = info(pillow_jpeg(640, 480))
-    assert (i.width, i.height, i.orientation, i.sof, i.components) == (640, 480, 1, 0xC0, 3)
+    assert (i.width, i.height, i.orientation, i.components) == (640, 480, 1, 3)
 
 
 @pytest.mark.parametrize("o", range(1, 9))
@@ -75,7 +75,7 @@ def test_grayscale_ok():
 
 
 def test_raw_baseline_with_standard_tables_ok():
-    assert info(raw_jpeg(sof())).sof == 0xC0
+    assert info(raw_jpeg(sof())).width == 100
 
 
 def test_standard_tables_two_qtables_fit_pool_for_420():

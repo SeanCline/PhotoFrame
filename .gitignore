@@ -8,7 +8,6 @@ tools/tjpgd_host/*.lib
 tools/tjpgd_host/*.pdb
 *.stl
 *.png
-!docs/**/*.png
 reference/
 firmware/c6_updater/build/
 firmware/c6_updater/managed_components/

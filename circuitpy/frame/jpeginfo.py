@@ -17,11 +17,10 @@ class JpegError(Exception):
 
 
 class JpegInfo:
-    def __init__(self, width, height, orientation, sof, components, trailer=0):
+    def __init__(self, width, height, orientation, components, trailer=0):
         self.width = width
         self.height = height
         self.orientation = orientation  # EXIF 1..8
-        self.sof = sof  # always 0xC0
         self.components = components
         self.trailer = trailer  # bytes of motion-photo video after the image(s)
 
@@ -279,7 +278,7 @@ def read_info(f):
             _load_dqt(r.read(body_len), pool, qt)
         elif m == 0xDA:
             _check_scan(r.read(body_len), frame, pool, qt, huff)
-            return JpegInfo(frame.width, frame.height, orientation, 0xC0, frame.nc, trailer)
+            return JpegInfo(frame.width, frame.height, orientation, frame.nc, trailer)
         elif m == 0xE1 and body_len >= 6:
             head = r.read(6)
             if head == b"Exif\x00\x00" and not seen_exif:
